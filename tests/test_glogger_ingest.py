@@ -182,9 +182,12 @@ def test_personal_fallback_when_release_absent(tmp_path, manifests, monkeypatch)
 
 def test_stall_unknown_kinds_refined(tmp_path, manifests):
     """contract: glogger's action='unknown' stall lines are re-classified on
-    ingest — hire fees → 'hire_stall' + price_total, visitor notes →
-    'visitor_note' + player=sender, 'hid X from shoppers' → 'hid_item' +
-    item, 'set shop tag to T' → 'shop_tag' + item=tag. glogger-parsed actions
+    ingest — hire fees → 'hire_stall' + price_total (player/owner filled from
+    the line when glogger left them empty, converging pre-v87 rows to the
+    v87 shape), visitor notes → 'visitor_note' + player=sender, 'hid X from
+    shoppers' → 'hid_item' + item, 'set shop tag to T' → 'shop_tag' + item=tag.
+    glogger-native action='hired' rows (v87+) are renamed to the store's
+    'hire_stall' contract with the same field fill. glogger-parsed actions
     (bought/configured/…) and genuinely unrecognizable lines stay untouched."""
     p = tmp_path / "glogger.db"
     c = sqlite3.connect(p)
@@ -215,24 +218,34 @@ def test_stall_unknown_kinds_refined(tmp_path, manifests):
              'Me set shop tag to "The werecow says, "AMOO!""', 0, 0, "c"),
             ("t6", "unknown", "", "Me", 1,
              "gibberish line glogger could not parse either", 0, 0, "c"),
-            ("t7", "bought", "Buyer", "Me", 1, "Buyer bought Widget", 0, 0, "c");
+            ("t7", "bought", "Buyer", "Me", 1, "Buyer bought Widget", 0, 0, "c"),
+            ("t8", "hired", "Me", "Me", 1,
+             "Me paid 900 Councils to hire Groviz the Gross for 24 hours",
+             0, 0, "c"),
+            ("t9", "hired", "", "", 1,
+             "Me paid 1900 Councils to hire Groviz the Gross for another 24 hours. Paid hours remaining = 35",
+             0, 0, "c");
         """
     )
     c.commit()
     c.close()
     conn = _store(tmp_path)
     counts = ingest_glogger(conn, p)
-    assert counts["stall_events"] == 7
+    assert counts["stall_events"] == 9
     rows = conn.execute(
         "SELECT action, player, item, price_total FROM stall_events ORDER BY id"
     ).fetchall()
-    assert rows[0] == ("hire_stall", "", None, 900)
-    assert rows[1] == ("hire_stall", "", None, 1900)
+    assert rows[0] == ("hire_stall", "Me", None, 900)
+    assert rows[1] == ("hire_stall", "Me", None, 1900)
     assert rows[2] == ("visitor_note", "WyvernsImpermanence", None, None)
     assert rows[3] == ("hid_item", "", "Tattered Red Book", None)
     assert rows[4] == ("shop_tag", "", '"The werecow says, "AMOO!""', None)
     assert rows[5][0] == "unknown"  # unrecognized stays unknown, untouched
     assert rows[6][0] == "bought"  # glogger-parsed action untouched
+    # hired-native rows land on the same contract; empty-written fields are
+    # filled from the raw line (t9's NULL player/price_total/owner).
+    assert rows[7] == ("hire_stall", "Me", None, 900)
+    assert rows[8] == ("hire_stall", "Me", None, 1900)
     conn.close()
 
 
@@ -627,4 +640,105 @@ def test_stall_baseline_recopies_without_new_snapshot(tmp_path, manifests):
         "SELECT item, quantity, price_unit FROM stall_inventory_baseline"
     ).fetchall()
     assert rows == [("Widget", 3, 120.0)]
+    conn.close()
+
+
+def _ledger_source(tmp_path):
+    """Source DB with the v91+ chat-driven ledgers at their current shapes."""
+    p = tmp_path / "glogger.db"
+    c = sqlite3.connect(p)
+    c.executescript(
+        """
+        CREATE TABLE character_snapshots (id INTEGER PRIMARY KEY, character_name TEXT, server_name TEXT, snapshot_timestamp TEXT, raw_json TEXT);
+        CREATE TABLE favor_events (
+            character_name TEXT NOT NULL, server_name TEXT NOT NULL, npc_key TEXT NOT NULL,
+            timestamp TEXT NOT NULL, delta REAL NOT NULL, source_line_id TEXT
+        );
+        CREATE TABLE chat_xp_awards (
+            character_name TEXT NOT NULL, server_name TEXT NOT NULL, skill_id INTEGER NOT NULL,
+            awarded_at TEXT NOT NULL, xp INTEGER NOT NULL, level INTEGER NOT NULL,
+            PRIMARY KEY (character_name, server_name, skill_id, awarded_at, xp, level)
+        );
+        CREATE TABLE council_events (
+            character_name TEXT NOT NULL, server_name TEXT NOT NULL, event_ts TEXT NOT NULL,
+            delta INTEGER NOT NULL, kind TEXT NOT NULL, source_line_id TEXT
+        );
+        CREATE TABLE quest_accepts (
+            character_name TEXT NOT NULL, server_name TEXT NOT NULL, accepted_at TEXT NOT NULL,
+            quest_id INTEGER NOT NULL, quest_name TEXT, source_line_id TEXT
+        );
+        INSERT INTO character_snapshots VALUES (5, "Tester", "D", "ts1", '{"Character":"Tester"}');
+        INSERT INTO favor_events VALUES ("Tester", "D", "NPC_X", "2026-11-20 10:00:01", 5.0, "f:1");
+        INSERT INTO chat_xp_awards VALUES ("Tester", "D", 12, "2026-11-20 10:00:02", 100, 30);
+        INSERT INTO council_events VALUES ("Tester", "D", "2026-11-20 10:00:03", 500, "loot", "f:3");
+        INSERT INTO quest_accepts VALUES ("Tester", "D", "2026-11-20 10:00:04", 42, "The Rat Tax", "f:4");
+        """
+    )
+    c.commit()
+    c.close()
+    return p
+
+
+def test_chat_ledgers_mirror_unconditionally(tmp_path, manifests):
+    """contract: favor_events / chat_xp_awards / council_events / quest_accepts
+    mirror every sync with no snapshot gate — chat-log scans advance them with
+    no new character_snapshots row, and they carry no integer id to watermark
+    on. A new ledger row with an unchanged snapshot still lands."""
+    from pgrag.agentic.glogger import glogger_indexes
+
+    p = _ledger_source(tmp_path)
+    conn = _store(tmp_path)
+    counts = ingest_glogger(conn, p)
+    assert counts["favor_events"] == 1
+    assert counts["chat_xp_awards"] == 1
+    assert counts["council_events"] == 1
+    assert counts["quest_accepts"] == 1
+    glogger_indexes(conn)
+    for table in ("favor_events", "chat_xp_awards", "council_events", "quest_accepts"):
+        assert _rows(conn, table) == 1
+        idx = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name = ?", (table,)
+        ).fetchall()
+        assert idx, table
+    # New favor line, no snapshot advance: still mirrored on the next sync.
+    c2 = sqlite3.connect(p)
+    c2.execute(
+        "INSERT INTO favor_events VALUES ('Tester', 'D', 'NPC_X',"
+        " '2026-11-20 10:05:00', -2.0, 'f:9')"
+    )
+    c2.commit()
+    c2.close()
+    counts = ingest_glogger(conn, p)
+    assert counts["favor_events"] == 2
+    assert _rows(conn, "favor_events") == 2
+    conn.close()
+
+
+def test_retired_tables_purged(tmp_path, manifests):
+    """contract: source tables glogger dropped (v86 dropped
+    stall_price_observations with the retired OCR capture surface) are purged
+    from the store — skipping an absent source table would otherwise freeze
+    its last copy forever and serve dead rows as live intel."""
+    p = tmp_path / "glogger.db"
+    c = sqlite3.connect(p)
+    c.executescript(
+        """
+        CREATE TABLE character_snapshots (id INTEGER PRIMARY KEY, character_name TEXT, server_name TEXT, snapshot_timestamp TEXT, raw_json TEXT);
+        INSERT INTO character_snapshots VALUES (5, "Tester", "D", "ts1", '{"Character":"Tester"}');
+        """
+    )
+    c.commit()
+    c.close()
+    conn = _store(tmp_path)
+    conn.execute("CREATE TABLE stall_price_observations (id INTEGER PRIMARY KEY, item_name TEXT)")
+    conn.execute("INSERT INTO stall_price_observations VALUES (1, 'Stale Intel')")
+    conn.commit()
+    counts = ingest_glogger(conn, p)
+    assert counts["stall_price_observations"] == 0
+    assert (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stall_price_observations'"
+        ).fetchone()
+        is None
+    )
     conn.close()

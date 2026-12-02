@@ -36,8 +36,7 @@ then read the store.
    - CDN base value (`items.value` — the vendor floor),
    - `source:` lines (where the item comes from / is spent),
    - work-order floor (fixed payout ÷ required count, when it applies),
-   - other-stall observations (`stall_price_observations`) and chat mentions
-     when present — dated observations/asks, never own sales.
+   - chat mentions when present — dated asks from other players, never own sales.
 4. **Suggest.** Per item: HOLD, RAISE, or CUT with the comp behind it.
    Pricing layers, in order: own realized sale > own ask history > base value
    - work-order floor. Name seasonal/low-confidence calls (masks, remnants)
@@ -47,8 +46,9 @@ then read the store.
 
 - The pg-rag fold and glogger's tab disagree when the store is stale or the
   ingest diverges — sync first, then trust the store.
-- `stall_events` holds the player's OWN ledger only; `stall_price_observations`
-  is the only other-stall signal (often absent — no table, no comps).
+- `stall_events` holds the player's OWN ledger only; there is no other-stall
+  signal in the store (glogger's `stall_price_observations` was dropped with
+  its OCR capture surface) — chat mentions are the only other-player prices.
 - Zero 7-day sales on an item is not a cut signal by itself; most of the
   stall was already repriced on 2026-11-09 — cutting again prices against no signal.
 - Restocks (sold-out items with proven prices) are a separate list from reprices.

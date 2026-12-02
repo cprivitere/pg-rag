@@ -64,9 +64,34 @@ _EVENT_TABLES = (
 # a body whose Character disagrees with the row ('???' corrupt-export) is
 # skipped, and only Report == "Storage" dumps expand Items into player_items.
 
+# Chat-driven ledgers: append-only writer logs with no integer id, so no
+# watermark is possible; they advance on chat-log scans with no new
+# character_snapshots row, so the snapshot freshness gate cannot apply
+# either. Small per-line event logs — unconditional full re-copy every sync
+# (same DELETE + re-INSERT regime as the baselines):
+#   favor_events       per DeltaFavor line (v91; v97 re-keys it per-occurrence
+#                      via source_line_id, exact-copy table rebuild)
+#   item_transactions  gains a nullable source_line_id in v96 (same identity
+#                      scheme) — auto-mirrored by _ensure_mirrored's drift
+#                      rebuild, no special handling here
+#   chat_xp_awards     per-award XP identity + game_state_skills.xp_snapshot_at
+#                      anchor (v101; out-of-order/same-second awards)
+#   council_events     per-event wallet deltas (v103; currency_estimate keeps
+#                      only a running anchor, so windowed wealth history lives
+#                      here)
+#   quest_accepts      per StartQuest accept (v104; the giver screen no longer
+#                      names the quest, the [JSON:StartQuest] line does)
+_LEDGER_TABLES = (
+    "favor_events",
+    "chat_xp_awards",
+    "council_events",
+    "quest_accepts",
+)
+
 # Live game-state tables glogger upserts in place (no history): full re-copy.
 # game_state_inventory/equipment/mount are v68 additions in the Release build
-# (live bag state, paper-doll appearance, mounted flag) — same upsert regime.
+# (live bag state, paper-doll appearance, mounted flag); game_state_skills
+# tracks the live XP/level/tnl snapshot (xp_snapshot_at anchors chat_xp_awards).
 _STATE_TABLES = (
     "game_state_favor",
     "game_state_npc_vendor",
@@ -74,12 +99,15 @@ _STATE_TABLES = (
     "game_state_inventory",
     "game_state_equipment",
     "game_state_mount",
+    "game_state_skills",
 )
 
-# stall_price_observations: market-intel table (v68+) — prices
-# observed at OTHER players' stalls (typed/OCR captures + auto-detected
-# purchases; 0 sentinel = price pending). Append-only, no watermark id.
-_FULL_TABLES = ("gourmand_eaten_foods", "stall_price_observations")
+# gourmand_eaten_foods: append-only foods log, no watermark id.
+# (stall_price_observations died here in v86 — the OCR capture surface it
+# fed was removed from glogger, so the table and its rows are unreachable
+# ballast. It stays out of _FULL_TABLES and _RETIRED_TABLES purges the last
+# mirrored copy so the store never serves dead rows as live intel.)
+_FULL_TABLES = ("gourmand_eaten_foods",)
 
 # stall_inventory_baseline: manual ground-truth rows (owner, item, qty, price,
 # recorded_at) — the only record of counts the shop-log history no longer
@@ -87,6 +115,10 @@ _FULL_TABLES = ("gourmand_eaten_foods", "stall_price_observations")
 # Upserted in place per glogger's UNIQUE(owner, item); full re-copy like the
 # state tables, never a watermark (ids mean nothing here).
 _BASELINE_TABLES = ("stall_inventory_baseline",)
+# Source tables glogger dropped that the store must not keep serving:
+# absent source tables are skipped by the mirror loops, which would freeze
+# the last copy forever — purge them so the store converges to the source.
+_RETIRED_TABLES = ("stall_price_observations",)
 # glogger's CDN mirrors + UI-only tables we must NOT ingest (ours is fresh).
 SKIP_TABLES = (
     "items",
@@ -101,6 +133,13 @@ SKIP_TABLES = (
     "cdn_version",
     "servers",
     "user_characters",
+    # CDN/static mirrors glogger keeps but ours is fresher or not needed:
+    "achievements",
+    "areas",
+    "foods",
+    "poems",
+    "npc_skills",
+    "item_uses",
 )
 
 # Manifest namespace: MANIFEST_PATH()["glogger"] = {"<table>": {...}}
@@ -117,6 +156,10 @@ SKIP_TABLES = (
 #   hid_item     "<Name> hid <Item> from shoppers"        → item=Item
 #   shop_tag     "<Name> set shop tag to \"<Tag>\""       → item=Tag
 # 'unknown' stays for anything still unrecognized (parser-contract literal).
+# Since glogger v87+ the parser writes hire rows as action='hired' itself
+# (v87 backfills action/player/price_total, v88 stamps owner=player); the
+# store contract stays 'hire_stall', so those rows are renamed on ingest
+# (filling any field v87/v88 left empty from the same raw_message shape).
 _STALL_HIRE_RE = re.compile(
     r"^(?P<who>.+?) paid (?P<fee>\d+) Councils to hire (?P<npc>.+?) for "
     r"(?:another )?24 hours"
@@ -126,18 +169,36 @@ _STALL_HIDE_RE = re.compile(r"^(?P<who>.+?) hid (?P<item>.+?) from shoppers$")
 _STALL_TAG_RE = re.compile(r"^(?P<who>.+?) set shop tag to (?P<tag>.+)$")
 
 
+def _fill_hire_fields(row: list, idx: dict[str, int], raw: str) -> None:
+    """Fill hire-fee fields from the raw game line wherever glogger left them
+    empty (pre-v87 rows, or a future parser shape that stores less). Never
+    overwrites a value glogger already set."""
+    if m := _STALL_HIRE_RE.match(raw):
+        if not row[idx["player"]]:
+            row[idx["player"]] = m.group("who")
+        if row[idx["price_total"]] is None:
+            row[idx["price_total"]] = int(m.group("fee"))
+        if not row[idx["owner"]]:
+            row[idx["owner"]] = m.group("who")
+
+
 def _refine_stall_row(row: tuple, cols: list[str]) -> tuple:
     """Re-classify one mirrored stall_events row. Only action='unknown' rows
-    are touched; a recognized kind sets action and whatever fields the line
-    itself states (never invents values glogger left NULL)."""
+    are re-classified; glogger-native action='hired' rows are renamed to the
+    store's 'hire_stall' contract. A recognized kind sets action and whatever
+    fields the line itself states (never invents values glogger left NULL)."""
     idx = {c: i for i, c in enumerate(cols)}
     row = list(row)
+    if row[idx["action"]] == "hired":
+        row[idx["action"]] = "hire_stall"
+        _fill_hire_fields(row, idx, row[idx["raw_message"]] or "")
+        return tuple(row)
     if row[idx["action"]] != "unknown":
         return tuple(row)
     raw = row[idx["raw_message"]] or ""
-    if m := _STALL_HIRE_RE.match(raw):
+    if _STALL_HIRE_RE.match(raw):
         row[idx["action"]] = "hire_stall"
-        row[idx["price_total"]] = int(m.group("fee"))
+        _fill_hire_fields(row, idx, raw)
     elif m := _STALL_NOTE_RE.match(raw):
         row[idx["action"]] = "visitor_note"
         row[idx["player"]] = m.group("who")
@@ -370,10 +431,11 @@ def _latest_sheets(sconn: sqlite3.Connection, table: str) -> list[tuple[str, str
 def _ingest_from_snapshot(conn: sqlite3.Connection, sconn: sqlite3.Connection) -> dict[str, int]:
     """One sync pass. stall_events re-copies the witness set every sync
     (DELETE + INSERT, converging to glogger's fullest-batch-per-line state);
-    other event tables copy only NEW rows (id > watermark); snapshot/state/
-    baseline tables re-copy when their freshness signal advances (baselines
-    unconditionally). A no-op rerun returns 0 new rows for watermarked
-    tables — idempotent per build_store's rerun-counts contract."""
+    other event tables copy only NEW rows (id > watermark); snapshot/state
+    tables re-copy when their freshness signal advances; baselines and the
+    chat-driven ledgers (no id, no snapshot gate) re-copy unconditionally;
+    retired source tables are dropped. A no-op rerun returns 0 new rows for
+    watermarked tables — idempotent per build_store's rerun-counts contract."""
     counts: dict[str, int] = {}
     per_table = _manifest()
     src_tables = {r[0] for r in sconn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -527,11 +589,14 @@ def _ingest_from_snapshot(conn: sqlite3.Connection, sconn: sqlite3.Connection) -
         ).fetchall()
         added = copy_rows(table, cols, rows)
         counts[table] = added
-    # --- stall baselines: unconditional full re-copy ---------------------
+    # --- baselines + chat-driven ledgers: unconditional full re-copy -----
     # Baselines are user edits (recounts, manual counts) that advance with no
     # new character_snapshots row, so the snapshot watermark above cannot gate
     # them — re-copy every sync, same DELETE + re-INSERT as the state tables.
-    for table in _BASELINE_TABLES:
+    # The _LEDGER_TABLES ride the same regime for the same reason (chat-log
+    # scans advance them with no new snapshot) and because they carry no
+    # integer id to watermark on.
+    for table in _BASELINE_TABLES + _LEDGER_TABLES:
         if table not in src_tables:
             continue
         cols = _columns(sconn, table)
@@ -543,6 +608,17 @@ def _ingest_from_snapshot(conn: sqlite3.Connection, sconn: sqlite3.Connection) -
         ).fetchall()
         added = copy_rows(table, cols, rows)
         counts[table] = added
+    # --- retired source tables: purge stale store copies -----------------
+    # A dropped source table is skipped by every mirror loop above, which
+    # would freeze its last copy forever — drop it so the store converges to
+    # what glogger actually keeps (v86 dropped stall_price_observations with
+    # the retired OCR capture surface).
+    for table in _RETIRED_TABLES:
+        if table in src_tables:
+            continue
+        if _table_exists(conn, table):
+            conn.execute(f'DROP TABLE "{table}"')
+        counts[table] = 0
     if max_snapshot > 0:
         per_table["__state_snapshot__"] = {"snap": max_snapshot}
 
@@ -564,7 +640,13 @@ def glogger_indexes(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_kills_zone ON enemy_kills(zone)",
         "CREATE INDEX IF NOT EXISTS idx_deaths_area ON character_deaths(area)",
         "CREATE INDEX IF NOT EXISTS idx_tx_item ON item_transactions(item_name)",
-        "CREATE INDEX IF NOT EXISTS idx_tx_context ON item_transactions(context)",
+        "CREATE INDEX IF NOT EXISTS idx_tx_kill_join ON item_transactions(character_name, server_name, from_entity_id, timestamp)",
+        "CREATE INDEX IF NOT EXISTS idx_favor_npc ON favor_events(npc_key)",
+        "CREATE INDEX IF NOT EXISTS idx_favor_char_ts ON favor_events(character_name, server_name, timestamp)",
+        "CREATE INDEX IF NOT EXISTS idx_xp_awards_skill ON chat_xp_awards(character_name, server_name, skill_id)",
+        "CREATE INDEX IF NOT EXISTS idx_council_char_ts ON council_events(character_name, server_name, event_ts)",
+        "CREATE INDEX IF NOT EXISTS idx_quest_accepts_char_ts ON quest_accepts(character_name, server_name, accepted_at)",
+        "CREATE INDEX IF NOT EXISTS idx_gs_skills_char ON game_state_skills(character_name, server_name, skill_id)",
         (
             "CREATE INDEX IF NOT EXISTS idx_stall_baseline_owner_item ON"
             " stall_inventory_baseline(owner, item)"
