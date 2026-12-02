@@ -24,7 +24,7 @@ corpus_get_doc, player_state"`.
 | `get_page` | raw wiki page text by exact title (LIKE fallback lists candidates) | prose/mechanics — how a skill works, growing/farming, crafting workflows. Exempt from the 12000-char result cap |
 | `corpus_search` | FTS5 `bm25()` over the store's `documents` | generated-corpus recall when SQL/FTS don't fit — the lexical arm; `--corpus tool` filters to non-SQL-table docs. Each hit cut at `_SEARCH_SNIPPET` (2000) chars |
 | `corpus_get_doc` | parent + chunks for one corpus id | when a `corpus_search` hit ends mid-section — chunk id (or parent id) returns the whole parent instead of more search rounds |
-| `player_state` | live-session sections (summary/skills/currencies/quests/favor/items/stall/abilities) | the player's own state; `section=abilities` needs `skill=`; `section=stall` holds the only *realized* prices (own stall — `stall_events`) and appends the item's `source:` lines, CDN base value, OTHER PLAYERS' STALLS observations (`stall_price_observations`), the work-order payout and best-effort chat price mentions |
+| `player_state` | live-session sections (summary/skills/currencies/quests/favor/items/stall/abilities) | the player's own state; `section=abilities` needs `skill=`; `section=stall` holds the only *realized* prices (own stall — `stall_events`) and appends the item's `source:` lines, CDN base value, the work-order payout and best-effort chat price mentions |
 
 The loop is blocking and bounded (`DEFAULT_MAX_ROUNDS` rounds; every tool-result
 payload except `get_page` capped at 12000 chars). Tool errors come back as strings for the model

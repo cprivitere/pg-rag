@@ -496,14 +496,12 @@ def test_player_state_stall_sales_individual_prices(store):
     assert "No source or barter info" in out3
 
 
-def test_player_state_stall_other_players_observations(store):
-    """contract: section=stall surfaces glogger's OTHER-players'-stall intel
-    (`stall_price_observations`, market intel) as dated,
-    clearly-labeled observations — another player's stall, never one of the
-    player's own sales, and 'price not recorded (pending)' when glogger has no
-    price yet (price_unit 0 sentinel). Before this contract the store had no
-    other-stall surface at all and the tool banner told the model "this store
-    has no other players' stalls", which the mirrored table makes false."""
+def test_player_state_stall_ignores_retired_observations(store):
+    """contract: section=stall never renders an OTHER-players'-stall block —
+    glogger dropped `stall_price_observations` (v86, with the retired OCR
+    capture surface) and ingest purges the mirror, so even a store that still
+    holds a stale copy (pre-upgrade sync) must not serve it. Other players'
+    asking prices surface only as CHAT PRICE MENTIONS."""
     conn = sqlite3.connect(store)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS stall_events ("
@@ -521,7 +519,7 @@ def test_player_state_stall_other_players_observations(store):
         "stall_label TEXT, owner_name TEXT, source TEXT, observed_at TEXT,"
         "notes TEXT, created_at TEXT)"
     )
-    # One own-stall sale (so the SOLD branch renders) + two observations.
+    # One own-stall sale + a stale other-stall row a pre-upgrade sync left behind.
     conn.execute(
         "INSERT OR REPLACE INTO stall_events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
@@ -543,70 +541,34 @@ def test_player_state_stall_other_players_observations(store):
             "2026-07-19 19:43:00",
         ),
     )
-    for rid, item, qty, price, label, owner, source, at, notes in [
-        (
-            1,
-            "Off-Hand Bead",
-            1,
-            0.0,
-            "Unidentified Stall",
-            None,
-            "purchase",
-            "2026-10-08 01:02:16",
-            None,
-        ),
+    conn.execute(
+        "INSERT OR REPLACE INTO stall_price_observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             2,
+            "TwinkleofToes",
+            "Dreva",
             "Off-Hand Bead",
+            "BeadOffHand",
+            42,
             3,
             2500.0,
+            18242,
             "Sal's Bargains",
             "Sellsword Sal",
             "capture",
             "2026-10-09 12:00:00",
             "typed",
+            "2026-10-09 12:00:00",
         ),
-    ]:
-        conn.execute(
-            "INSERT OR REPLACE INTO stall_price_observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                rid,
-                "TwinkleofToes",
-                "Dreva",
-                item,
-                "BeadOffHand",
-                42,
-                qty,
-                price,
-                18242,
-                label,
-                owner,
-                source,
-                at,
-                notes,
-                at,
-            ),
-        )
+    )
     conn.commit()
     conn.close()
 
     out = execute_tool(str(store), "player_state", {"section": "stall", "query": "Off-Hand Bead"})
-    assert "OTHER PLAYERS' STALLS" in out
-    # Never presented as the player's own ledger, and the false absence claim is gone.
-    assert "never your own listing" in out
-    assert "this store has no other players' stalls" not in out
-    # The priceless row is honest about the pending price; the priced row is dated
-    # and attributed to the stall/owner that carried it.
-    assert "price not recorded (pending)" in out
-    assert "2026-10-09 12:00:00 | Off-Hand Bead x3 @ 2500 each" in out
-    assert "owner Sellsword Sal" in out
-    assert "via capture" in out
-    # Observations come after the player's own prices, before chat chatter.
-    assert out.index("SOLD") < out.index("OTHER PLAYERS' STALLS")
-
-    # No observations for the item: no empty block.
-    out2 = execute_tool(str(store), "player_state", {"section": "stall", "query": "Butter Churn"})
-    assert "OTHER PLAYERS' STALLS" not in out2
+    assert "SOLD" in out
+    assert "OTHER PLAYERS' STALLS" not in out
+    assert "Sal's Bargains" not in out
+    assert "only as CHAT PRICE MENTIONS" in out  # the banner names the only other-player signal
 
 
 def test_player_state_stall_zero_sale_sources(store):

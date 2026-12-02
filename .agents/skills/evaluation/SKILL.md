@@ -188,15 +188,14 @@ already handles adds no signal; every golden is a permanent acceptance gate.
   session produced `player_state section=abilities`; the stall session produced
   the stall classifier. If you needed manual SQL gymnastics to answer a question
   the model will get again, that gymnastics belongs in a tool or doc-builder.
-- **Pricing has four layers; name them or the model answers the wrong one.**
+- **Pricing has three layers plus chat asks; name them or the model answers the wrong one.**
   `items.value` is the CDN base value (the vendor floor); a **work order** is
   the guaranteed floor for items that are a Collect objective (fixed councils ÷
   required count — e.g. 5 Phoenix Eggs → 120,833 = 24,167 each, Industry 60
   scroll); `stall_events` holds realized prices — but only from the player's OWN
-  stall; `stall_price_observations` holds what the player saw at *other*
-  players' stalls (typed/OCR captures + auto-detected purchases, `price_unit 0`
-  = price pending — dated observations, never own sales and never a market
-  average); and `chat_events` holds
+  stall (the retired other-stall intel table `stall_price_observations` was
+  dropped with glogger's OCR capture surface, so there is no fourth layer);
+  and `chat_events` holds
   other players' *asking* prices, which the tool attempts best-effort
   (price-token filter over the social channels, labeled `CHAT PRICE MENTIONS …
   NOT realized sales`). A "pricing" question answered only from `items.value`

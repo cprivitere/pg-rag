@@ -376,25 +376,23 @@ Notes:
     hire_stall/visitor_note/hid_item/shop_tag/unknown. 'bought' rows have
     price_unit + price_total and player=buyer; 'collected' rows are your
     payout pickups (price_total); 'configured' sets a price; 'hire_stall'
-    rows are stall-keeper hire fees (price_total = fee paid, item NULL);
-    'visitor_note' rows have player = the visitor who left a note.
+    rows are stall-keeper hire fees (price_total = fee paid, item NULL;
+    glogger writes these as action='hired' — normalized to hire_stall on
+    ingest); 'visitor_note' rows have player = the visitor who left a note.
     The only REALIZED price history in the store: price-trend/market-price/
     pricing questions (what items sell for, what's it worth) route here first
     (item_transactions and wiki pages carry no prices). Chat mentions (see the
     chat_events note above) are asking prices by other players, not sales.
     This is YOUR OWN stall, so these prices are your own listings/sales, never
-    a market sample. OTHER players' stalls are visible only through the
-    stall_price_observations table (market intel YOU observed there: typed/OCR
-    captures plus auto-detected purchases — price_unit 0 = price pending,
-    owner_name NULL = stall not identified): report those as dated
-    OBSERVATIONS of another player's stall, never as your own sale and never as
-    a market average, and never claim the store has no other players' stalls.
+    a market sample. The retired other-players'-stall intel table
+    (stall_price_observations, dropped with glogger's OCR capture surface)
+    is gone: other players' asking prices are visible only as chat_events
+    mentions — never present chat mentions as sales.
     Report each sale's price separately (never average them). Or use
     player_state section=stall (query=item name) for the pre-digested
     sale list (it also prints the item's CDN base value AND the item's
     `source:` lines — where it comes from / is spent: 'source: Barter via
-    <NPC>', 'source: Quest via <quest>', 'source: Recipe via <recipe>', plus any
-    OTHER PLAYERS' STALLS observations for that item).
+    <NPC>', 'source: Quest via <quest>', 'source: Recipe via <recipe>).
     A CATEGORY or plural ask ('all metal slabs', 'all sands') needs ONE call
     per category, not one per variant: pass the shared words as query —
     player_state section=stall (query='metal slab') returns every variant's
@@ -411,18 +409,31 @@ Notes:
     currency: 'source: Barter via Sven the Bleeder').
     Revenue = SUM(price_total) WHERE action='bought'; owners' own buys are
     NOT excluded automatically — group by player to separate.
-  - stall_price_observations(id, character_name, server_name, item_name,
-    internal_name, item_type_id, quantity, price_unit, stall_npc_entity_id,
-    stall_label, owner_name, source, observed_at, notes, created_at) — the ONLY
-    other-players'-stall surface: prices YOU saw at other players' stalls
-    (typed/OCR captures plus auto-detected purchases). price_unit 0 = price
-    pending, owner_name NULL = stall not identified. Small and append-only, so
-    a plain SELECT ... WHERE item_name LIKE '%<item>%' is cheap.
   - game_state_gift_log(id, character_name, npc_key, npc_name, gifted_at,
     favor_delta) — every gift you gave, with favor delta. Weekly gift-limit
     math: strftime('%Y-%W', gifted_at) buckets per NPC.
+  - favor_events(character_name, server_name, npc_key, timestamp, delta,
+    source_line_id) — per-line favor log behind the gifts: every DeltaFavor
+    application, one row per occurrence. Session favor sums and gift detection
+    derive from this, not from game_state_favor.
   - game_state_favor(character_name, npc_key, npc_name, cumulative_delta,
-    favor_tier, last_confirmed_at) — current cumulative favor per NPC.
+    favor_tier, last_confirmed_at) — current favor tier per NPC. cumulative_delta
+    is retired (zeroed — favor now accumulates in favor_events).
+  - council_events(character_name, server_name, event_ts, delta, kind,
+    source_line_id) — per-event wallet ledger: every observed council accrual.
+    Windowed wealth questions ('councils earned in window W') sum delta here.
+  - quest_accepts(character_name, server_name, accepted_at, quest_id,
+    quest_name, source_line_id) — every quest accept you took (the giver
+    screen no longer names the quest; the StartQuest line does). quest_name is
+    NULL when unresolved at write time — join quests on quest_id instead.
+  - chat_xp_awards(character_name, server_name, skill_id, awarded_at, xp,
+    level) — per-award XP identity (same-second/out-of-order awards land one
+    row each; replays collapse). Pair with game_state_skills only via the
+    xp_snapshot_at anchor, never by re-summing.
+  - game_state_skills(character_name, server_name, skill_id, skill_name,
+    level, bonus_levels, xp, tnl, max_level, last_confirmed_at, source,
+    base_level, xp_snapshot_at) — live skill snapshot (upserted in place).
+    xp_snapshot_at is the anchor chat_xp_awards rows compare against.
   - enemy_kills(id, enemy_name, enemy_entity_id, killing_ability,
     health_damage, armor_damage, killed_at, character_name, zone,
     combat_skills) + character_deaths(id, killer_name, killing_ability,
@@ -430,9 +441,15 @@ Notes:
     event_order, attacker_name, ability_name, health_damage, armor_damage,
     is_crit) — combat history: kills by enemy/zone/ability, deaths by killer.
   - item_transactions(id, timestamp, character_name, item_name, internal_name,
-    item_type_id, quantity, context, source) — item gain/loss ledger; context:
-    loot/vendor_sell/storage_deposit/storage_withdraw/unknown/summoned. NO
-    price columns — price questions belong in stall_events.
+    item_type_id, quantity, context, from_name, from_entity_id, source_line_id)
+    — item gain/loss ledger; context:
+    loot/vendor_sell/storage_deposit/storage_withdraw/unknown/summoned.
+    from_name/from_entity_id name the corpse or entity looted (NULL for
+    non-loot gains); source_line_id is the per-occurrence chat-log identity.
+    Join receipts to kills read-time on (character_name, server_name,
+    from_entity_id, timestamp) within a 30-minute window — there is no
+    kill-loot link table. NO price columns — price questions belong in
+    stall_events.
   - char_reports(character, server, ts, report) — the latest CharacterSheet
     per character, mirrored from glogger's sheet raw_json (NOT scanned from
     the Reports dir); report is the full sheet JSON: Skills (Level,
@@ -494,9 +511,7 @@ Tools (call to gather more data; up to {max_rounds} rounds):
    as mentions, not sales), plus the item's work-order turn-in payout when one
    exists (fixed councils ÷ required count = the guaranteed per-unit floor),
    plus the item's `source:` lines (barter / quest / recipe — where it comes
-   from or is spent), plus any OTHER PLAYERS' STALLS observations for that
-   item (dated market intel you saw at another player's stall — labeled as
-   observations, never as your own sale). stall_inventory answers 'what is in
+   from or is spent). stall_inventory answers 'what is in
    my shop right now': latest visible/configured qty+price per item minus
    later sales/removals plus later additions (sold-out and removed-to-zero
    items are OUT; added-never-priced items list as unpriced).
