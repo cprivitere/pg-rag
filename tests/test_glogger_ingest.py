@@ -742,3 +742,75 @@ def test_retired_tables_purged(tmp_path, manifests):
         is None
     )
     conn.close()
+
+
+def test_new_schema_tables_mirrored(tmp_path, manifests):
+    """contract: latest-schema play-history tables are mirrored — event tables
+    (character_resuscitations, combat_wisdom_earns) increment by id watermark,
+    and live/anchor tables (currency_estimate, game_state_area) full re-copy
+    every sync with no snapshot gate."""
+    p = tmp_path / "glogger.db"
+    c = sqlite3.connect(p)
+    c.executescript(
+        """
+        CREATE TABLE character_snapshots (id INTEGER PRIMARY KEY, character_name TEXT, server_name TEXT, snapshot_timestamp TEXT, raw_json TEXT);
+        CREATE TABLE character_resuscitations (
+            id INTEGER PRIMARY KEY, character_name TEXT, server_name TEXT,
+            occurred_at TEXT, caster_name TEXT, target_name TEXT, success INTEGER, area TEXT
+        );
+        CREATE TABLE combat_wisdom_earns (
+            id INTEGER PRIMARY KEY, earned_at TEXT, amount INTEGER,
+            source_name TEXT, verb TEXT, zone TEXT
+        );
+        CREATE TABLE currency_estimate (
+            character_name TEXT, server_name TEXT, currency_name TEXT,
+            anchor_amount INTEGER, anchor_at TEXT, delta_since INTEGER, updated_at TEXT,
+            PRIMARY KEY (character_name, server_name, currency_name)
+        );
+        CREATE TABLE game_state_area (
+            character_name TEXT, server_name TEXT, area_name TEXT, last_confirmed_at TEXT,
+            PRIMARY KEY (character_name, server_name)
+        );
+        INSERT INTO character_snapshots VALUES (5, "Tester", "D", "ts1", '{"Character":"Tester"}');
+        INSERT INTO character_resuscitations VALUES (1, "Tester", "D", "2026-12-01 10:00:00", "Healer", "Tester", 1, "AreaSerbule");
+        INSERT INTO combat_wisdom_earns VALUES (1, "2026-12-01 10:01:00", 64, "Wolf", "Killed", "AreaSerbule");
+        INSERT INTO currency_estimate VALUES ("Tester", "D", "GOLD", 1000, "2026-12-01 10:00:00", 0, "2026-12-01 10:00:00");
+        INSERT INTO game_state_area VALUES ("Tester", "D", "AreaSerbule", "2026-12-01 10:00:00");
+        """
+    )
+    c.commit()
+    c.close()
+    conn = _store(tmp_path)
+    counts = ingest_glogger(conn, p)
+    assert counts["character_resuscitations"] == 1
+    assert counts["combat_wisdom_earns"] == 1
+    assert counts["currency_estimate"] == 1
+    assert counts["game_state_area"] == 1
+    assert _rows(conn, "character_resuscitations") == 1
+    assert _rows(conn, "combat_wisdom_earns") == 1
+    # New event rows + changed anchor/live-state, no snapshot advance.
+    c2 = sqlite3.connect(p)
+    c2.execute(
+        "INSERT INTO character_resuscitations VALUES (2, 'Tester', 'D', '2026-12-01 10:05:00', 'Healer', 'Tester', 1, 'AreaSerbule')"
+    )
+    c2.execute(
+        "INSERT INTO combat_wisdom_earns VALUES (2, '2026-12-01 10:06:00', 32, 'Bat', 'Killed', 'AreaSerbule')"
+    )
+    c2.execute("UPDATE currency_estimate SET anchor_amount = 1500, delta_since = 500")
+    c2.execute(
+        "UPDATE game_state_area SET area_name = 'AreaEltibule', last_confirmed_at = '2026-12-01 10:06:00'"
+    )
+    c2.commit()
+    c2.close()
+    counts = ingest_glogger(conn, p)
+    assert counts["character_resuscitations"] == 1  # only the new row
+    assert counts["combat_wisdom_earns"] == 1
+    assert counts["currency_estimate"] == 1  # full re-copy
+    assert counts["game_state_area"] == 1  # full re-copy, no snapshot gate
+    assert _rows(conn, "character_resuscitations") == 2
+    assert _rows(conn, "combat_wisdom_earns") == 2
+    row = conn.execute("SELECT anchor_amount, delta_since FROM currency_estimate").fetchone()
+    assert row == (1500, 500)
+    row = conn.execute("SELECT area_name FROM game_state_area").fetchone()
+    assert row == ("AreaEltibule",)
+    conn.close()

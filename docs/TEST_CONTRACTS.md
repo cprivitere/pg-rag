@@ -233,11 +233,15 @@ test (prove the source is fine) or recording a deliberate contract change
   body (" T ") still mirrors via the strip comparison; same-Timestamp sheets
   on two servers coexist via the (character, server, ts) PK; only
   Report == "Storage" dumps expand Items; other event tables mirror
-  incrementally by AUTOINCREMENT id watermark; live state tables re-copy
-  when the latest `character_snapshots.id` advances; stall_inventory_baseline
-  re-copies unconditionally every sync (recounts advance with no new
-  snapshot); glogger's own CDN mirrors and parsed per-snapshot tables are
-  skipped; the ingest is a no-op (not an error) when the source is absent.
+  incrementally by AUTOINCREMENT id watermark; snapshot-gated state tables
+  (`game_state_favor/vendor/storage/inventory/equipment/mount/skills`) re-copy
+  when the latest `character_snapshots.id` advances; baselines, chat-driven
+  ledgers, and mutable/live tables (`_LIVE_TABLES`: currency anchors,
+  log-updated `game_state_*`, sessions, almanacs, market values, timers,
+  reference/identity) re-copy unconditionally every sync (no snapshot gate —
+  they advance on chat/log scans or user edits); glogger's own CDN mirrors,
+  UI-planning tables, parsed per-snapshot projections, and chat/log internals
+  are skipped; the ingest is a no-op (not an error) when the source is absent.
   `scripts/sync_glogger.py` (`mise sync-glogger`) opens the existing store
   and runs only `ingest_glogger` + `glogger_indexes` + commit — no session
   parse, no corpus rebuild. `agentic_chat._preflight_sync` refreshes session
