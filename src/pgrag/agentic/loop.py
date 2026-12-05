@@ -439,7 +439,12 @@ Notes:
     combat_skills) + character_deaths(id, killer_name, killing_ability,
     died_at, area, damage_type) + death_damage_sources(death_id,
     event_order, attacker_name, ability_name, health_damage, armor_damage,
-    is_crit) — combat history: kills by enemy/zone/ability, deaths by killer.
+    is_crit) + character_resuscitations(id, character_name, server_name,
+    occurred_at, caster_name, target_name, success, area) — combat history:
+    kills by enemy/zone/ability, deaths by killer, per-hit death breakdown,
+    and resurrections.
+  - combat_wisdom_earns(id, earned_at, amount, source_name, verb, zone) —
+    Combat Wisdom earn log.
   - item_transactions(id, timestamp, character_name, item_name, internal_name,
     item_type_id, quantity, context, from_name, from_entity_id, source_line_id)
     — item gain/loss ledger; context:
@@ -459,7 +464,7 @@ Notes:
   - player_items(character, server, ts, ...) — the latest Storage dump per
     (character, server), same mirror; vault/bag/NPC names in storage, per-item gold
     value in value.
-  - game_state_storage(character_name, vault_key, item_name, ...) — current
+  - game_state_storage(character_name, vault_key, item_name, rarity, ...) — current
     storage-vault contents.
   - words_of_power(character_name, word, power_name, description,
     discovered_at) — discovered Words of Power.
@@ -476,6 +481,60 @@ Notes:
     ORDER BY v.councils_earned_lifetime DESC LIMIT 10;  -- lifetime totals are
     cumulative (they only grow), so answer 'which vendor earned me the most'
     from councils_earned_lifetime, not the current-run column.
+  - currency_estimate(character_name, server_name, currency_name,
+    anchor_amount, anchor_at, delta_since, updated_at) — live gold anchor
+    (wallet snapshot the council_events deltas apply against).
+  - game_state_currencies(character_name, server_name, currency_name, amount,
+    last_confirmed_at, source) — live currency balances (renown, etc.).
+  - game_state_recipes(character_name, server_name, recipe_id,
+    completion_count, last_confirmed_at, source) — known recipe completions.
+  - game_state_area(character_name, server_name, area_name,
+    last_confirmed_at), game_state_active_skills(character_name, server_name,
+    skill1_id, skill1_name, skill2_id, skill2_name, last_confirmed_at),
+    game_state_guild(character_name, server_name, guild_id, guild_name, motd,
+    last_confirmed_at), game_state_session(id, character_name, server_name,
+    last_login_at, updated_at) — small live-state tables (location, active
+    skills, guild, last login).
+  - game_state_attributes(character_name, server_name, attribute_name, value,
+    last_confirmed_at, min_value, max_value), game_state_effects(...),
+    game_state_directed_goals(...), game_state_teleportation(...),
+    game_state_strings(...), game_state_weather(id, weather_name, is_active,
+    last_confirmed_at), game_state_moon(id, phase, last_confirmed_at),
+    game_state_combat(character_name, server_name, in_combat,
+    last_confirmed_at) — live character/world state.
+  - game_state_books(id, character_name, server_name, book_type, title,
+    content, captured_at) — captured in-game books.
+  - farming_sessions(id, name, start_time, end_time, elapsed_seconds,
+    vendor_gold, character_name, server_name) + farming_session_favors/
+    items/kills/skills(session_id, ...) — farming session history and
+    per-session deltas.
+  - survey_sessions(id, character_name, server_name, started_at, ended_at,
+    crafted_count, consumed_count, name, ...) + survey_uses(id, session_id,
+    used_at, map_internal_name, map_display_name, kind, area, status,
+    loot_qty) + survey_types(item_id, internal_name, name, zone,
+    survey_category, skill_req_name, skill_req_level, survey_xp, ...) —
+    survey/motherlode session history and survey type reference.
+  - arena_matches(id, fought_at, fighter_a, fighter_b, winner) +
+    arena_bets(id, placed_at, pick, opponent, wager, payout, won) +
+    roulette_results(id, spun_at, number) — casino/arena history.
+  - player_messages(id, character_name, server_name, timestamp, message_type,
+    direction, other_player, body, item_name) — pigeon/mail log.
+  - hoplology_studies(id, character_name, server_name, item_name, studied_at,
+    source) — Hoplology study history.
+  - player_milking_log(id, character_name, server_name, other_player,
+    direction, milked_at) + player_pooping_log(id, character_name,
+    server_name, target_name, pooped_at) + milking_timers(character_name,
+    server_name, cow_name, zone, last_milked_at, cooldown_unknown) — cow
+    milking/pooping history and timers.
+  - garden_almanac(character_name, server_name, crop_name, zone_name,
+    event_start, event_end, is_current, captured_at) + harvest_almanac(id,
+    character_name, server_name, monster_name, description, event_start,
+    event_end, is_current, captured_at) — garden/harvest almanac.
+  - market_values(server_name, item_type_id, item_name, market_value, notes,
+    updated_at) — user-set market values.
+  - character_report_stats(character_name, server_name, category, stat_name,
+    stat_value, updated_at) + tracked_skills(character_name, server_name,
+    skill_name, sort_order) — report stat snapshots and tracked-skill prefs.
   Snapshot-linked rows are from the LATEST character_snapshots id (per-store
   watermark); event tables are cumulative history. All tables are small
   enough for GROUP BY except item_transactions (~240k rows) — filter it by

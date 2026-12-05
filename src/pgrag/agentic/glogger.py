@@ -45,10 +45,20 @@ _EVENT_TABLES = (
     "game_state_gift_log",
     "enemy_kills",
     "character_deaths",
+    "character_resuscitations",
     "death_damage_sources",
     "item_transactions",
     "words_of_power",
     "corpse_extracts",
+    "combat_wisdom_earns",
+    "arena_matches",
+    "arena_bets",
+    "roulette_results",
+    "player_messages",
+    "hoplology_studies",
+    "player_milking_log",
+    "player_pooping_log",
+    "survey_uses",
 )
 
 # Sheet mirrors: the readers (player_state summary/skills/currencies/quests/
@@ -115,19 +125,56 @@ _FULL_TABLES = ("gourmand_eaten_foods",)
 # Upserted in place per glogger's UNIQUE(owner, item); full re-copy like the
 # state tables, never a watermark (ids mean nothing here).
 _BASELINE_TABLES = ("stall_inventory_baseline",)
+
+# Mutable/reference tables with no safe id watermark (or that mutate in place):
+# unconditional full re-copy every sync, same DELETE + re-INSERT regime as the
+# baselines. Small tables (sessions, almanacs, timers, reference, identity).
+_LIVE_TABLES = (
+    "currency_estimate",
+    "game_state_currencies",
+    "game_state_area",
+    "game_state_active_skills",
+    "game_state_guild",
+    "game_state_recipes",
+    "game_state_session",
+    "game_state_strings",
+    "game_state_weather",
+    "game_state_moon",
+    "game_state_attributes",
+    "game_state_directed_goals",
+    "game_state_effects",
+    "game_state_teleportation",
+    "game_state_combat",
+    "farming_sessions",
+    "farming_session_favors",
+    "farming_session_items",
+    "farming_session_kills",
+    "farming_session_skills",
+    "survey_sessions",
+    "survey_types",
+    "harvest_almanac",
+    "garden_almanac",
+    "game_state_books",
+    "character_report_stats",
+    "market_values",
+    "milking_timers",
+    "tracked_skills",
+)
+
 # Source tables glogger dropped that the store must not keep serving:
 # absent source tables are skipped by the mirror loops, which would freeze
 # the last copy forever — purge them so the store converges to the source.
 _RETIRED_TABLES = ("stall_price_observations",)
 # glogger's CDN mirrors + UI-only tables we must NOT ingest (ours is fresh).
-SKIP_TABLES = (
+SKIP_TABLES = {
     "items",
     "recipes",
     "abilities",
+    "skills",
     "npcs",
     "quests",
-    "skills",
-    "effects",
+    "sources",
+    "tsys_client_info",
     "xp_tables",
     "recipe_ingredients",
     "cdn_version",
@@ -140,7 +187,44 @@ SKIP_TABLES = (
     "poems",
     "npc_skills",
     "item_uses",
-)
+    # Glogger UI/planning state (not play history):
+    "crafting_projects",
+    "crafting_project_entries",
+    "build_presets",
+    "build_preset_abilities",
+    "build_preset_cp_recipes",
+    "build_preset_mods",
+    "build_preset_slot_items",
+    "price_helper_entries",
+    "price_helper_quotes",
+    "event_log",
+    "sales_history",
+    "brewing_discoveries",
+    "user_timers",
+    "open_multihit_nodes",
+    "player_prev_ingests",
+    "market_prices",
+    # Parsed per-snapshot projections (lossy) — raw_json sheets are mirrored instead:
+    "character_active_quests",
+    "character_currencies",
+    "character_npc_favor",
+    "character_recipe_completions",
+    "character_skill_levels",
+    "character_stats",
+    "snapshot_skill_abilities",
+    "character_snapshot_items",
+    # Chat/log ingest internals (ours come from session/glogger-derived tables):
+    "chat_messages",
+    "chat_item_links",
+    "log_file_positions",
+    "schema_migrations",
+    "sqlite_sequence",
+    "chat_messages_fts",
+    "chat_messages_fts_data",
+    "chat_messages_fts_idx",
+    "chat_messages_fts_docsize",
+    "chat_messages_fts_config",
+}
 
 # Manifest namespace: MANIFEST_PATH()["glogger"] = {"<table>": {...}}
 # Event tables carry {"wm": <int id watermark>}.
@@ -589,14 +673,15 @@ def _ingest_from_snapshot(conn: sqlite3.Connection, sconn: sqlite3.Connection) -
         ).fetchall()
         added = copy_rows(table, cols, rows)
         counts[table] = added
-    # --- baselines + chat-driven ledgers: unconditional full re-copy -----
+    # --- baselines + chat-driven ledgers + mutable live tables: full re-copy
     # Baselines are user edits (recounts, manual counts) that advance with no
     # new character_snapshots row, so the snapshot watermark above cannot gate
     # them — re-copy every sync, same DELETE + re-INSERT as the state tables.
     # The _LEDGER_TABLES ride the same regime for the same reason (chat-log
     # scans advance them with no new snapshot) and because they carry no
-    # integer id to watermark on.
-    for table in _BASELINE_TABLES + _LEDGER_TABLES:
+    # integer id to watermark on. _LIVE_TABLES are small mutable/reference
+    # tables (sessions, almanacs, timers, identity) that also mutate in place.
+    for table in _BASELINE_TABLES + _LEDGER_TABLES + _LIVE_TABLES:
         if table not in src_tables:
             continue
         cols = _columns(sconn, table)

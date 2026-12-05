@@ -96,10 +96,15 @@ corpus_search, corpus_get_doc, player_state`.
   reads `%APPDATA%/glogger.Release/glogger.db` (the daily driver;
   legacy `glogger.Personal` is the fallback) via a WAL-safe snapshot copy:
   stall sales + baselines + sheets (CharacterSheet/Storage raw_json mirrored
-  to char_reports/player_items — the Reports scan is retired), gift/favor
-  deltas, kills/deaths, loot transactions, Words of Power, vendor gold —
-  watermark-incremental in `data/sqlite_state.json` under `"glogger"`;
-  glogger's own CDN mirrors are deliberately skipped, ours is fresher).
+  to char_reports/player_items — the Reports scan is retired), gifts/favor,
+  kills/deaths/resurrections/damage, loot/corpse extracts, Words of Power,
+  Combat Wisdom, council/vendor gold, quest accepts, XP awards,
+  currencies/recipes/skills/attributes, farming/survey sessions, arena/roulette,
+  mail/milking/pooping, almanacs, market values, and other live game-state
+  tables — id-watermarked event logs plus unconditional/snapshot-gated state
+  mirrors in `data/sqlite_state.json` under `"glogger"`;
+  glogger's own CDN mirrors and UI-planning tables are deliberately skipped,
+  ours is fresher).
   `src/pgrag/agentic/loop.py` runs the
   LLM in a bounded tool loop (`DEFAULT_MAX_ROUNDS` rounds; every tool result
   budget is exhausted). `run_loop` returns the same 5-key shape as the deleted
@@ -310,10 +315,12 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 
 - `src/pgrag/cli.py` — entry point; `config.py` — constants/paths.
 - `src/pgrag/agentic/glogger.py` — glogger play-history ingestion (WAL-safe
-  snapshot copy → watermark-incremental mirror into the store;
+  snapshot copy → watermark-incremental event logs plus unconditional/snapshot-
+  gated state mirrors into the store; covers stall/ledger/history/live-state
+  tables, skips CDN mirrors + UI-planning tables).
   `DEFAULT_GLOGGER_DB` = `%APPDATA%/glogger.Release/glogger.db` (legacy
   `PERSONAL_GLOGGER_DB` is the fallback) is what moves if
-  glogger relocates).
+  glogger relocates.
 - `scripts/rag_chat.py` — Gradio chat over the tool loop (port 7860).
 - `scripts/curator.py` + `curator_scheduler.py` — heuristic (non-LLM) curation:
   regex-detect fragmented knowledge (area_levels, skill_trainers,
@@ -378,9 +385,9 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **568 collected / 85 deselected / 483 default** (asserted by `mise drift`
+  **569 collected / 85 deselected / 484 default** (asserted by `mise drift`
   against a real collection) — the 85 being 16 data-heavy tests + the 69
-  parametrized golden cases, so the default offline run leaves **483** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **484** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over
