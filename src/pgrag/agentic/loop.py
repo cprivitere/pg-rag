@@ -1034,7 +1034,15 @@ def run_loop(
             native_ids.append(None)
 
         if not calls or rounds_used >= max_rounds:
-            content = message.get("content") or ""
+            content = _strip_tool_markup(message.get("content") or "")
+            if not content:
+                if rounds_used >= max_rounds:
+                    content = (
+                        "The tool round budget was exhausted before an answer "
+                        "was written. Gathered data is recorded in the trace."
+                    )
+                else:
+                    content = message.get("content") or ""
             return {
                 "answer": content,
                 "documents": list(gathered),

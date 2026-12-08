@@ -814,3 +814,89 @@ def test_new_schema_tables_mirrored(tmp_path, manifests):
     row = conn.execute("SELECT area_name FROM game_state_area").fetchone()
     assert row == ("AreaEltibule",)
     conn.close()
+
+
+def test_schema_drift_watermark_table_recopies_existing_rows(tmp_path, manifests):
+    """contract (F1): a schema-drift rebuild must not strand rows behind the old
+    watermark. When a watermarked event table gains a column but has no new rows,
+    the rebuilt store table is re-copied in full and the watermark stays valid."""
+    p = tmp_path / "glogger.db"
+    c = sqlite3.connect(p)
+    c.executescript(
+        """
+        CREATE TABLE character_snapshots (id INTEGER PRIMARY KEY, character_name TEXT, server_name TEXT, snapshot_timestamp TEXT, raw_json TEXT);
+        CREATE TABLE character_resuscitations (
+            id INTEGER PRIMARY KEY, character_name TEXT, server_name TEXT,
+            occurred_at TEXT, caster_name TEXT, target_name TEXT, success INTEGER, area TEXT
+        );
+        INSERT INTO character_snapshots VALUES (1, "Tester", "D", "ts1", '{"Character":"Tester"}');
+        INSERT INTO character_resuscitations VALUES (1, "Tester", "D", "2026-12-01 10:00:00", "Healer", "Tester", 1, "AreaSerbule");
+        INSERT INTO character_resuscitations VALUES (2, "Tester", "D", "2026-12-01 10:05:00", "Healer", "Tester", 1, "AreaSerbule");
+        """
+    )
+    c.commit()
+    c.close()
+    conn = _store(tmp_path)
+    counts = ingest_glogger(conn, p)
+    assert counts["character_resuscitations"] == 2
+    assert _rows(conn, "character_resuscitations") == 2
+
+    # Schema drift: add a column, no new rows. Re-sync must keep existing rows.
+    c2 = sqlite3.connect(p)
+    c2.execute("ALTER TABLE character_resuscitations ADD COLUMN source_line_id INTEGER")
+    c2.commit()
+    c2.close()
+    counts = ingest_glogger(conn, p)
+    assert _rows(conn, "character_resuscitations") == 2
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(character_resuscitations)").fetchall()]
+    assert "source_line_id" in cols
+
+    # A later new row still ingests incrementally after rebuild.
+    c3 = sqlite3.connect(p)
+    c3.execute(
+        "INSERT INTO character_resuscitations VALUES (3, 'Tester', 'D', '2026-12-01 10:10:00', 'Healer', 'Tester', 1, 'AreaSerbule', 99)"
+    )
+    c3.commit()
+    c3.close()
+    counts = ingest_glogger(conn, p)
+    assert counts["character_resuscitations"] == 1
+    assert _rows(conn, "character_resuscitations") == 3
+    conn.close()
+
+
+def test_schema_drift_state_table_recopies_on_unchanged_snapshot(tmp_path, manifests):
+    """contract (F1): a schema-drift rebuild of a snapshot-gated state table must
+    re-copy rows even when the snapshot watermark has not advanced."""
+    p = tmp_path / "glogger.db"
+    c = sqlite3.connect(p)
+    c.executescript(
+        """
+        CREATE TABLE character_snapshots (id INTEGER PRIMARY KEY, character_name TEXT, server_name TEXT, snapshot_timestamp TEXT, raw_json TEXT);
+        CREATE TABLE currency_estimate (
+            character_name TEXT, server_name TEXT, currency_name TEXT,
+            anchor_amount INTEGER, anchor_at TEXT, delta_since INTEGER, updated_at TEXT,
+            PRIMARY KEY (character_name, server_name, currency_name)
+        );
+        INSERT INTO character_snapshots VALUES (5, "Tester", "D", "ts1", '{"Character":"Tester"}');
+        INSERT INTO currency_estimate VALUES ("Tester", "D", "GOLD", 1000, "2026-12-01 10:00:00", 0, "2026-12-01 10:00:00");
+        """
+    )
+    c.commit()
+    c.close()
+    conn = _store(tmp_path)
+    ingest_glogger(conn, p)
+    assert _rows(conn, "currency_estimate") == 1
+
+    # Schema drift, no snapshot advance. The row must survive the rebuild.
+    c2 = sqlite3.connect(p)
+    c2.execute("ALTER TABLE currency_estimate ADD COLUMN note TEXT")
+    c2.execute("UPDATE currency_estimate SET note = 'kept'")
+    c2.commit()
+    c2.close()
+    ingest_glogger(conn, p)
+    assert _rows(conn, "currency_estimate") == 1
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(currency_estimate)").fetchall()]
+    assert "note" in cols
+    row = conn.execute("SELECT anchor_amount, note FROM currency_estimate").fetchone()
+    assert row == (1000, "kept")
+    conn.close()

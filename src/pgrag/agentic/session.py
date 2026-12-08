@@ -14,6 +14,7 @@ then reinserted — idempotent, no duplicate rows.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -33,13 +34,27 @@ from pgrag.agentic.store import (
 def _load_manifest() -> dict:
     try:
         return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError:
+        return {}
+    except ValueError:
+        # Corrupt manifest: keep evidence, don't silently keep clobbering.
+        try:
+            backup = MANIFEST_PATH.with_suffix(".json.corrupt")
+            if not backup.exists():
+                os.replace(MANIFEST_PATH, backup)
+                print(f"WARNING: corrupt manifest backed up to {backup}; rebuilding manifest state")
+            else:
+                print(f"WARNING: corrupt manifest at {MANIFEST_PATH}; using empty manifest state")
+        except OSError:
+            print(f"WARNING: corrupt manifest at {MANIFEST_PATH}; using empty manifest state")
         return {}
 
 
 def _save_manifest(state: dict) -> None:
     MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
-    MANIFEST_PATH.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    tmp = MANIFEST_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    os.replace(tmp, MANIFEST_PATH)
 
 
 def _changed_files(conn: sqlite3.Connection, table: str, files: list[Path]) -> list[Path]:
@@ -68,6 +83,7 @@ def _ingest_chat_logs(conn: sqlite3.Connection, chat_dir: Path) -> tuple[int, in
     added = 0
     unmatched = 0
     files = sorted(chat_dir.glob("Chat-*.log"))
+    processed: list[Path] = []
     for f in _changed_files(conn, "chat", files):
         cur.execute("DELETE FROM chat_events WHERE source_file = ?", (f.name,))
         last_row = None  # rowid of the last row inserted for this file
@@ -178,8 +194,10 @@ def _ingest_chat_logs(conn: sqlite3.Connection, chat_dir: Path) -> tuple[int, in
                 )
                 last_row = cur.lastrowid
                 added += 1
-        _update_manifest("chat", [f])
+        processed.append(f)
     conn.commit()
+    if processed:
+        _update_manifest("chat", processed)
     return added, unmatched
 
 
