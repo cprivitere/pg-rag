@@ -204,6 +204,9 @@ SKIP_TABLES = {
     "open_multihit_nodes",
     "player_prev_ingests",
     "market_prices",
+    "imported_enemy_kill_loot_agg",
+    "imported_enemy_kills_agg",
+    "imported_kill_sources",
     # Parsed per-snapshot projections (lossy) — raw_json sheets are mirrored instead:
     "character_active_quests",
     "character_currencies",
