@@ -23,6 +23,7 @@ event logs). Watermarks live in data/sqlite_state.json under "glogger".
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -407,7 +408,7 @@ def _ensure_table(conn: sqlite3.Connection, table: str, cols: list[str]) -> None
 
 def _ensure_mirrored(
     conn: sqlite3.Connection, table: str, cols: list[str], pk: tuple[str, ...] | None = None
-) -> None:
+) -> bool:
     """Ensure the store table matches the source columns, rebuilding on drift.
 
     glogger owns the schema and adds columns over time; a CREATE-IF-NOT-EXISTS
@@ -416,22 +417,27 @@ def _ensure_mirrored(
     (callers re-copy the full table contents right after). Pass pk for tables
     whose PRIMARY KEY is not the default ("id" column): the PK is compared
     too, so a PK-only change (same columns, new key) also rebuilds instead
-    of silently keeping the stale key shape."""
+    of silently keeping the stale key shape. Returns True when the table was
+    dropped/recreated (caller must re-copy full rows, not an incremental tail)."""
+    rebuilt = False
     if _table_exists(conn, table):
         have = _columns(conn, table)
         if have != list(cols):
             conn.execute(f'DROP TABLE "{table}"')
+            rebuilt = True
         elif pk is not None:
             info = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
             have_pk = [r[1] for r in sorted(info, key=lambda r: r[5]) if r[5]]
             if have_pk != list(pk):
                 conn.execute(f'DROP TABLE "{table}"')
+                rebuilt = True
     if pk is None:
         _ensure_table(conn, table, cols)
     else:
         col_defs = ", ".join(f'"{c}"' for c in cols)
         col_defs += f", PRIMARY KEY ({', '.join(f'"{c}"' for c in pk)})"
         conn.execute(f'CREATE TABLE IF NOT EXISTS "{table}" ({col_defs})')
+    return rebuilt
 
 
 def _manifest() -> dict:
@@ -440,17 +446,39 @@ def _manifest() -> dict:
     except OSError:
         return {}
     except ValueError:
+        try:
+            backup = MANIFEST_PATH.with_suffix(".json.corrupt")
+            if not backup.exists():
+                os.replace(MANIFEST_PATH, backup)
+                print(f"WARNING: corrupt manifest backed up to {backup}; rebuilding manifest state")
+            else:
+                print(f"WARNING: corrupt manifest at {MANIFEST_PATH}; using empty manifest state")
+        except OSError:
+            print(f"WARNING: corrupt manifest at {MANIFEST_PATH}; using empty manifest state")
         return {}
 
 
 def _save_manifest(per_table: dict) -> None:
     try:
         state = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError:
+        state = {}
+    except ValueError:
+        try:
+            backup = MANIFEST_PATH.with_suffix(".json.corrupt")
+            if not backup.exists():
+                os.replace(MANIFEST_PATH, backup)
+                print(f"WARNING: corrupt manifest backed up to {backup}; rebuilding manifest state")
+            else:
+                print(f"WARNING: corrupt manifest at {MANIFEST_PATH}; using empty manifest state")
+        except OSError:
+            print(f"WARNING: corrupt manifest at {MANIFEST_PATH}; using empty manifest state")
         state = {}
     state["glogger"] = per_table
     MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
-    MANIFEST_PATH.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    tmp = MANIFEST_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    os.replace(tmp, MANIFEST_PATH)
 
 
 def ingest_glogger(
@@ -547,8 +575,9 @@ def _ingest_from_snapshot(conn: sqlite3.Connection, sconn: sqlite3.Connection) -
     per_table = _manifest()
     src_tables = {r[0] for r in sconn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
-    def copy_rows(table: str, cols: list[str], rows) -> int:
-        _ensure_mirrored(conn, table, cols)
+    def copy_rows(table: str, cols: list[str], rows, *, ensured: bool = False) -> int:
+        if not ensured:
+            _ensure_mirrored(conn, table, cols)
         if not rows:
             return 0
         placeholders = ", ".join("?" for _ in cols)
@@ -582,21 +611,23 @@ def _ingest_from_snapshot(conn: sqlite3.Connection, sconn: sqlite3.Connection) -
                 witness = [refine(row, cols) for row in witness]
             _ensure_mirrored(conn, table, cols)
             conn.execute(f'DELETE FROM "{table}"')
-            added = copy_rows(table, cols, witness)
+            added = copy_rows(table, cols, witness, ensured=True)
             counts[table] = added
             continue
-        wm = int(per_table.get(table, {}).get("wm") or 0)
+        rebuilt = _ensure_mirrored(conn, table, cols)
+        wm = 0 if rebuilt else int(per_table.get(table, {}).get("wm") or 0)
         rows = sconn.execute(
             f"SELECT {', '.join(chr(34) + c + chr(34) for c in cols)}"
             f' FROM "{table}" WHERE id > ? ORDER BY id',
             (wm,),
         ).fetchall()
-        added = copy_rows(table, cols, rows)
+        added = copy_rows(table, cols, rows, ensured=True)
         counts[table] = added
         if rows:
             per_table[table] = {"wm": int(rows[-1][cols.index("id")])}
             counts[f"{table}_wm"] = int(rows[-1][cols.index("id")])
-
+        elif rebuilt:
+            per_table.pop(table, None)
     # --- sheet mirrors: latest CharacterSheet + Storage raw_json --------
     # player_state readers were written against the game client's report JSON
     # (char_reports + player_items keyed by (character, server, ts)); glogger
@@ -685,8 +716,15 @@ def _ingest_from_snapshot(conn: sqlite3.Connection, sconn: sqlite3.Connection) -
             continue
         cols = _columns(sconn, table)
         if prev_state_snap == max_snapshot:
-            _ensure_mirrored(conn, table, cols)
-            counts[table] = 0
+            rebuilt = _ensure_mirrored(conn, table, cols)
+            if rebuilt:
+                rows = sconn.execute(
+                    f'SELECT {", ".join(chr(34) + c + chr(34) for c in cols)} FROM "{table}"'
+                ).fetchall()
+                added = copy_rows(table, cols, rows, ensured=True)
+                counts[table] = added
+            else:
+                counts[table] = 0
             continue
         if _table_exists(conn, table):
             _ensure_mirrored(conn, table, cols)
@@ -735,8 +773,8 @@ def _ingest_from_snapshot(conn: sqlite3.Connection, sconn: sqlite3.Connection) -
         print(f"glogger: unclassified source tables (not mirrored): {unknown}")
 
     counts["glogger_snapshots"] = max_snapshot
-    _save_manifest(per_table)
     conn.commit()
+    _save_manifest(per_table)
     return counts
 
 

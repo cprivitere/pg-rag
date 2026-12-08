@@ -1,3 +1,4 @@
+import contextlib
 import os
 import sys
 
@@ -5,7 +6,9 @@ import requests
 
 from pgrag.config import CDN_DIR
 
-sys.stdout.reconfigure(line_buffering=True)
+with contextlib.suppress(AttributeError, ValueError):
+    # not a real stream (e.g. captured by pytest)
+    sys.stdout.reconfigure(line_buffering=True)
 
 CDN_BASE = "https://cdn.projectgorgon.com"
 VERSION_URL = "http://client.projectgorgon.com/fileversion.txt"
