@@ -219,12 +219,32 @@ SKIP_TABLES = {
     "log_file_positions",
     "schema_migrations",
     "sqlite_sequence",
+    "backfill_cursors",
+    "backfill_file_identity",
     "chat_messages_fts",
     "chat_messages_fts_data",
     "chat_messages_fts_idx",
     "chat_messages_fts_docsize",
     "chat_messages_fts_config",
 }
+
+
+def unclassified_glogger_tables(src_tables: set[str]) -> list[str]:
+    """Source tables we neither mirror nor intentionally skip. A non-empty
+    result means glogger added tables our ingest doesn't know about yet."""
+    known = (
+        set(_EVENT_TABLES)
+        | set(_LEDGER_TABLES)
+        | set(_STATE_TABLES)
+        | set(_FULL_TABLES)
+        | set(_BASELINE_TABLES)
+        | set(_LIVE_TABLES)
+        | set(_RETIRED_TABLES)
+        | set(SKIP_TABLES)
+        | {"character_snapshots", "character_item_snapshots"}
+    )
+    return sorted(t for t in src_tables if t not in known)
+
 
 # Manifest namespace: MANIFEST_PATH()["glogger"] = {"<table>": {...}}
 # Event tables carry {"wm": <int id watermark>}.
@@ -706,6 +726,10 @@ def _ingest_from_snapshot(conn: sqlite3.Connection, sconn: sqlite3.Connection) -
         counts[table] = 0
     if max_snapshot > 0:
         per_table["__state_snapshot__"] = {"snap": max_snapshot}
+
+    unknown = unclassified_glogger_tables(src_tables)
+    if unknown:
+        print(f"glogger: unclassified source tables (not mirrored): {unknown}")
 
     counts["glogger_snapshots"] = max_snapshot
     _save_manifest(per_table)
