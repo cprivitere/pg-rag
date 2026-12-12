@@ -220,7 +220,7 @@ run = [
 ]
 
 [tools]
-python = "3.15"
+python = "latest"
 # Node backs the `npm:`-shimmed CLIs below (markdownlint-cli2) — mise's npm
 # backend runs on node, so the pin lives here like python. Nothing else needs it.
 node = "lts"
@@ -229,4 +229,5 @@ shellcheck = "latest"
 zizmor = "latest"
 pinact = "latest"
 yamllint = "latest"
-"npm:markdownlint-cli2" = "latest"
+markdownlint-cli2 = "latest"
+ruff = "latest"
