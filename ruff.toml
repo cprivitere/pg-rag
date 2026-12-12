@@ -1,5 +1,5 @@
 # Ruff configuration — the repo linter. Single source: this file.
-# Run: `mise lint` (check), `mise format` (format), or `uv run ruff check . --fix`.
+# Run: `mise lint` (check), `mise format` (format), or `ruff check . --fix`.
 # `tests/test_lint.py` gates this config: `mise test` fails on regressions.
 # LLM artifacts and generated files are excluded — never hand-lint those.
 line-length = 100

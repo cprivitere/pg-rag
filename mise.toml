@@ -198,22 +198,22 @@ alias = "tll"
 
 [tasks.lint]
 description = "Ruff check: static analysis of src/, scripts/, tests/ (fails on regression)"
-run = "uv run ruff check src scripts tests"
+run = "ruff check src scripts tests"
 alias = "li"
 
 [tasks.format]
 description = "Ruff format + safe autofix (import sort, unused imports, f-strings)"
 run = [
-  "uv run ruff format src scripts tests",
-  "uv run ruff check src scripts tests --fix",
+  "ruff format src scripts tests",
+  "ruff check src scripts tests --fix",
 ]
 alias = "fo"
 
 [tasks.lint-all]
 description = "All local linters: ruff, format-check, yaml, shell hook, markdown (fails)"
 run = [
-  "uv run ruff check src scripts tests",
-  "uv run ruff format --check src scripts tests",
+  "ruff check src scripts tests",
+  "ruff format --check src scripts tests",
   "yamllint .github",
   "shellcheck .githooks/pre-push",
   "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#.venv\"",
