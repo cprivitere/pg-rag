@@ -36,12 +36,12 @@ jobs:
       - name: Ruff check
         run: |
           set -euo pipefail
-          uv run ruff check src scripts tests
+          uvx ruff check src scripts tests
 
       - name: Ruff format check
         run: |
           set -euo pipefail
-          uv run ruff format --check src scripts tests
+          uvx ruff format --check src scripts tests
 
       - name: Drift check
         run: |
