@@ -32,7 +32,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 GATE_COMMANDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("ruff", ("uv", "run", "ruff", "check", "src", "scripts", "tests")),
+    ("ruff", ("ruff", "check", "src", "scripts", "tests")),
     ("drift", ("uv", "run", "python", "scripts/check_docs.py")),
     ("compliance", ("uv", "run", "python", "scripts/check_constraints.py")),
 )

@@ -7,17 +7,22 @@ excluded modules stay unguarded. Formatting is NOT gated here (the formatter
 is a tool, not a test assertion); only `check` findings fail.
 
 Module-level because the lint scan is process-wide: one subprocess per pytest
-session, not per test. `--no-sync` keeps the nested `uv run` from deciding the
-outer pytest session's venv is stale and trying to recreate it mid-run
-(Windows: the running pytest.exe holds .venv/Scripts → os error 32/5).
+session, not per test. ruff is a mise tool (`mise.toml` `[tools]`), so a local
+run resolves it from PATH; CI has no mise and falls back to `uvx ruff`.
 """
 
+import shutil
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-RUFF_CMD = ["uv", "run", "--no-sync", "ruff", "check", "src", "scripts", "tests"]
+_RUFF = shutil.which("ruff")
+RUFF_CMD = (
+    [_RUFF, "check", "src", "scripts", "tests"]
+    if _RUFF
+    else ["uvx", "ruff", "check", "src", "scripts", "tests"]
+)
 
 
 def _collect_ruff_violations():

@@ -428,7 +428,8 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
   (the store's `documents` rows, `wiki_parsed.json`) to satisfy a test. If the behavior
   didn't legitimately change, the failure is a source regression: fix the source, not the test.
 - **Lint gate** (`tests/test_lint.py`, layer L8 in `docs/TEST_CONTRACTS.md`):
-  `uv run ruff check src scripts tests` must be clean — a failing check fails
+  `ruff check src scripts tests` must be clean (ruff is a mise tool; CI runs
+  `uvx ruff`) — a failing check fails
   `uv run pytest`. CI `checks` additionally gates `ruff format --check`, which
   `mise lint` does not run — run `mise lint` after editing code, then `mise format`
   (write) to satisfy the format gate. Rules
