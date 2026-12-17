@@ -20,13 +20,19 @@ _logger = logging.getLogger(__name__)
 
 try:
     from tokenizers import Tokenizer
+
+    try:
+        from tokenizers import CompiledTokenizer as _RuntimeTokenizer
+    except ImportError:  # tokenizers < 1.0
+        _RuntimeTokenizer = Tokenizer  # type: ignore[misc,assignment]
 except ImportError:  # pragma: no cover - dependency absent
     Tokenizer = None  # type: ignore[assignment]
+    _RuntimeTokenizer = None  # type: ignore[assignment]
 
-_tokenizer: Tokenizer | False | None = None  # None = not loaded, False = unavailable
+_tokenizer: _RuntimeTokenizer | False | None = None  # None = not loaded, False = unavailable
 
 
-def load_tokenizer() -> Tokenizer | None:
+def load_tokenizer() -> _RuntimeTokenizer | None:
     """Load the bge-small tokenizer from the vendored asset, or None if unavailable."""
     global _tokenizer
     if _tokenizer is not None:
@@ -39,7 +45,9 @@ def load_tokenizer() -> Tokenizer | None:
         _logger.warning("bge tokenizer asset missing at %s; token chunking unavailable", asset)
         _tokenizer = False
         return None
-    _tokenizer = Tokenizer.from_file(str(asset))
+    raw = Tokenizer.from_file(str(asset))
+    # tokenizers 1.0 splits config (Tokenizer) from runtime (CompiledTokenizer)
+    _tokenizer = raw.compile() if hasattr(raw, "compile") else raw
     return _tokenizer
 
 
