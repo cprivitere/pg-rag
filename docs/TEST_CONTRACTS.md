@@ -333,7 +333,7 @@ test (prove the source is fine) or recording a deliberate contract change
   CI runner: `.github/workflows/ci.yml`
   (`checks` job enforces this layer: `ruff check`, `ruff format --check`, drift,
   compliance, yamllint, shellcheck, markdownlint; workflow scanning in CI is
-  poutine only), plus local-only validators (`jactionlint`, `zizmor`, `pinact` —
+  poutine only), plus local-only validators (`arbitre`, `zizmor`, `pinact` —
   run before workflow edits).
 - **Contracts**: `ruff check src scripts tests` returns 0 (mise tool locally,
   `uvx ruff` in CI) — any new
