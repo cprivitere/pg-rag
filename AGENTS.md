@@ -440,7 +440,7 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 ## Linting
 
 Before committing, lint every file type you changed and fix what the linter
-reports — catch it locally, not in CI. Run `mise lint-all` to
+reports — catch it locally before CI does. Run `mise lint-all` to
 check everything at once.
 
 | File type | Linter | Run |
@@ -449,7 +449,7 @@ check everything at once.
 | YAML (`.github/*.yml`) | yamllint (config `.yamllint`) | `yamllint .github` — and CI `checks` |
 | Shell (`.githooks/pre-push`) | shellcheck | `shellcheck .githooks/pre-push` — and CI `checks` |
 | Markdown (all `*.md`) | markdownlint-cli2 (config `.markdownlint.jsonc`) | `mise lint-all`, fails — and CI `checks` |
-| Workflows | arbitre + zizmor + pinact, poutine | poutine in CI; validators local (not in CI); run before workflow edits |
+| Workflows | arbitre + zizmor + pinact, poutine | all in CI (`workflow-lint` + `poutine` jobs); run locally before workflow edits too |
 
 Optional extras available but not installed: none — the primaries cover every
 file type this repo ships.

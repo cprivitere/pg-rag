@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from pgrag.loaders import download_wiki
 from pgrag.loaders.download_wiki import (
     BASE_DELAY,
@@ -23,6 +25,13 @@ from pgrag.loaders.download_wiki import (
     save_metadata,
     write_page_content,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_sleep(monkeypatch):
+    """Prevent real BASE_DELAY sleeps; delay-asserting tests override with their own collector."""
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+
 
 # --- V43: batching ---
 
