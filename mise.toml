@@ -224,10 +224,10 @@ python = "latest"
 # Node backs the `npm:`-shimmed CLIs below (markdownlint-cli2) — mise's npm
 # backend runs on node, so the pin lives here like python. Nothing else needs it.
 node = "lts"
-jactionlint = "latest"
 shellcheck = "latest"
 zizmor = "latest"
 pinact = "latest"
 yamllint = "latest"
 markdownlint-cli2 = "latest"
 ruff = "latest"
+"github:jdx/arbitre" = "latest"
