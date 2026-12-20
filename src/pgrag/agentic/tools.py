@@ -1069,19 +1069,26 @@ def _stall_inventory_text(conn: sqlite3.Connection, item_likes: list[str]) -> st
                 if item in baselines and not (rec > baselines[item][2]):
                     continue
                 baselines[item] = (qty, price, rec)
-        base_items = ", ".join("?" for _ in baselines) if baselines else "NULL"
-        events = conn.execute(
+        events_where = (
             "SELECT item, event_at, action, quantity, price_unit, price_total, id FROM stall_events"
             " WHERE owner = ? AND ignored = 0 AND item IS NOT NULL AND event_at IS NOT NULL"
             " AND action != 'unknown' AND action != 'collected'"
             " AND (action = 'bought' OR action = 'hid_item'"
             " OR event_at >= date('now', 'localtime', '-100 days')"
-            " OR (item IN (" + base_items + ") AND event_at > ("
-            "SELECT recorded_at FROM stall_inventory_baseline"
-            " WHERE owner = stall_events.owner AND item = stall_events.item"
-            " ORDER BY recorded_at DESC LIMIT 1)))" + like_sql + " ORDER BY event_at ASC, id ASC",
-            [owner, *baselines.keys(), *params],
-        ).fetchall()
+        )
+        ev_params: list = [owner]
+        if base_exists and baselines:
+            base_items = ", ".join("?" for _ in baselines)
+            events_where += (
+                " OR (item IN (" + base_items + ") AND event_at > ("
+                "SELECT recorded_at FROM stall_inventory_baseline"
+                " WHERE owner = stall_events.owner AND item = stall_events.item"
+                " ORDER BY recorded_at DESC LIMIT 1))"
+            )
+            ev_params.extend(baselines.keys())
+        events_where += ")" + like_sql + " ORDER BY event_at ASC, id ASC"
+        ev_params.extend(params)
+        events = conn.execute(events_where, ev_params).fetchall()
     except sqlite3.Error as exc:
         return f"player_state error: {exc}"
     if not events and not baselines:

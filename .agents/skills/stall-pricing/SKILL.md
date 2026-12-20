@@ -14,6 +14,13 @@ then read the store.
 
 ## Procedure
 
+**Shortcut (deterministic, no LLM):** `mise stall-price` (alias `sp`) pulls
+glogger + session logs (when configured), syncs the store, then prints
+inventory + per-item comps as a Markdown report. Use it when you want the
+facts in one command; apply pricing judgment over the report.
+
+Manual/agent path:
+
 1. **Sync when stale.** Just played (or the user says so): `mise
    sync-glogger`. Full rebuilds (`mise sql-store`) are for builder/loop/doc
    changes, never for pricing.

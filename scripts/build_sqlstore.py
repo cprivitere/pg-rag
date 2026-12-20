@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from pgrag.agentic.store import DEFAULT_DB_PATH, DEFAULT_SESSION_DIR, build_store
+from pgrag.agentic.store import DEFAULT_DB_PATH, build_store
 
 
 def main() -> int:
@@ -25,12 +25,12 @@ def main() -> int:
     parser.add_argument(
         "--session",
         default=None,
-        help="game session dir (default %%LOCALAPPDATA%%/LocalLow/Elder Game/Project Gorgon)",
+        help="game session dir (default: PGRAG_SESSION_DIR / platform default)",
     )
     parser.add_argument(
         "--glogger-db",
         default=None,
-        help="glogger sqlite path (default %%APPDATA%%/glogger.Release/glogger.db)",
+        help="glogger sqlite path (default: PGRAG_GLOGGER_DB / landing / platform default)",
     )
     args = parser.parse_args()
 
@@ -39,7 +39,7 @@ def main() -> int:
         db_path=args.db,
         cdn_dir=Path(args.cdn) if args.cdn else None,
         wiki_dir=Path(args.wiki) if args.wiki else None,
-        session_dir=Path(args.session) if args.session else DEFAULT_SESSION_DIR,
+        session_dir=Path(args.session) if args.session else None,
         glogger_db=Path(args.glogger_db) if args.glogger_db else None,
     )
     elapsed = time.time() - start
