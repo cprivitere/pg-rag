@@ -92,8 +92,9 @@ def test_sync_glogger_missing_store_is_usage_error(tmp_path, capsys):
 
 
 def test_sync_glogger_missing_source_leaves_store(tmp_path, monkeypatch, capsys):
-    """contract: absent glogger source is a no-op (ingest_glogger returns {}),
-    never an error — the store is left untouched."""
+    """contract: an explicitly missing glogger source is a loud failure (exit 1),
+    names the resolved path, and leaves the store untouched. --allow-missing keeps
+    the old no-op exit-0 behavior for optional/absent-source environments."""
     import pgrag.agentic.glogger as glogger
 
     db = tmp_path / "store.db"
@@ -103,5 +104,21 @@ def test_sync_glogger_missing_source_leaves_store(tmp_path, monkeypatch, capsys)
     monkeypatch.setattr(
         sys, "argv", ["sync_glogger.py", "--db", str(db), "--glogger-db", str(tmp_path / "none.db")]
     )
+    assert sync_glogger.main() == 1
+    out = capsys.readouterr().out
+    assert "source missing" in out
+    assert "store unchanged" in out
+    # Escape hatch: explicit --allow-missing downgrades to no-op.
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "sync_glogger.py",
+            "--db",
+            str(db),
+            "--glogger-db",
+            str(tmp_path / "none.db"),
+            "--allow-missing",
+        ],
+    )
     assert sync_glogger.main() == 0
-    assert "store unchanged" in capsys.readouterr().out
