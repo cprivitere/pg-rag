@@ -21,7 +21,7 @@ LLM_FLAGS = "--no-mmproj -ngl 999 -fa on -c 65536 -ctk q8_0 -ctv q8_0 --reasonin
 # Resolution: explicit arg > PGRAG_GLOGGER_DB > data/incoming/glogger.db (if it
 # exists) > platform default (%APPDATA%/glogger.Release/glogger.db).
 PGRAG_GLOGGER_DB = "{{ config_root }}/data/incoming/glogger.db"
-PGRAG_GLOGGER_SSH_HOST = "cprivitere@scamper"  # Windows game box (Tailscale/SSH)
+# PGRAG_GLOGGER_SSH_HOST = "user@windows-host"  # Windows game box (Tailscale/SSH); enables mise pull-glogger/pull-session
 # PGRAG_GLOGGER_REMOTE_DB = "AppData/Roaming/glogger.Release/glogger.db"  # default: Windows home-relative
 # PGRAG_GLOGGER_PULL = ""  # optional full override command; wins over SSH_HOST
 
