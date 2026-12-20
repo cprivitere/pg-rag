@@ -262,7 +262,7 @@ test (prove the source is fine) or recording a deliberate contract change
   report: optional pull, refresh, then stall_inventory + per-item stall comps
   via `execute_tool` (no LLM, no duplicated SQL).
   `agentic_chat._preflight_sync` refreshes session
-  + glogger data before any chat (`--no-sync` skips), prints only tables with
+  and glogger data before any chat (`--no-sync` skips), prints only tables with
   nonzero row counts, and degrades to a printed note instead of raising when
   a source is unreadable.
 - **Change ⇒** `uv run pytest tests/test_sqlstore_build.py
