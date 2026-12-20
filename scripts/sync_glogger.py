@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-from pgrag.agentic.glogger import DEFAULT_GLOGGER_DB, glogger_indexes, ingest_glogger
+from pgrag.agentic.glogger import glogger_indexes, ingest_glogger, resolve_glogger_db
 from pgrag.agentic.store import DEFAULT_DB_PATH
 
 
@@ -26,7 +26,12 @@ def main() -> int:
     parser.add_argument(
         "--glogger-db",
         default=None,
-        help="glogger sqlite path (default %%APPDATA%%/glogger.Release/glogger.db)",
+        help="glogger sqlite path (default: PGRAG_GLOGGER_DB / landing / platform default)",
+    )
+    parser.add_argument(
+        "--allow-missing",
+        action="store_true",
+        help="exit 0 when the source DB is missing (legacy behavior)",
     )
     args = parser.parse_args()
 
@@ -35,10 +40,16 @@ def main() -> int:
         print(f"Store not found at {db_path}; run `mise sql-store` first.")
         return 1
 
+    glogger_db, _explicit = resolve_glogger_db(args.glogger_db)
+    if not glogger_db.exists():
+        msg = f"[sync-glogger] source missing ({glogger_db}); store unchanged."
+        print(msg)
+        return 0 if args.allow_missing else 1
+
     start = time.time()
     conn = sqlite3.connect(db_path)
     try:
-        counts = ingest_glogger(conn, Path(args.glogger_db) if args.glogger_db else None)
+        counts = ingest_glogger(conn, glogger_db)
         glogger_indexes(conn)
         conn.commit()
     finally:
@@ -47,10 +58,11 @@ def main() -> int:
     changed = {
         t: n for t, n in counts.items() if n and t != "glogger_snapshots" and not t.endswith("_wm")
     }
-    # `ingest_glogger` no-ops ({} — never an error) when the source is absent.
+    # `ingest_glogger` no-ops ({}) on an unreadable source.
     if not counts:
-        print(f"[sync-glogger] source missing ({DEFAULT_GLOGGER_DB}); store unchanged.")
-    elif changed:
+        print(f"[sync-glogger] source unreadable or empty ({glogger_db}); store unchanged.")
+        return 1
+    if changed:
         print(f"[sync-glogger] refreshed in {elapsed:.1f}s: {changed}")
     else:
         print(f"[sync-glogger] no new rows in {elapsed:.1f}s; store unchanged.")

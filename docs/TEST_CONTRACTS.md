@@ -204,9 +204,11 @@ test (prove the source is fine) or recording a deliberate contract change
 ### L4 — SQLite store + source ingestion
 
 - **Tests**: `test_sqlstore_build.py`, `test_session_ingest.py`,
-  `test_glogger_ingest.py`, `test_preflight_sync.py`, `test_sync_glogger.py`
+  `test_glogger_ingest.py`, `test_preflight_sync.py`, `test_sync_glogger.py`,
+  `test_stall_price.py`
 - **Source**: `src/pgrag/agentic/` (`store.py`, `session.py`, `glogger.py`),
-  `scripts/build_sqlstore.py`, `scripts/sync_glogger.py`, `scripts/agentic_chat.py`
+  `scripts/build_sqlstore.py`, `scripts/sync_glogger.py`, `scripts/pull_glogger.py`,
+  `scripts/pull_session.py`, `scripts/stall_price.py`, `scripts/agentic_chat.py`
 - **Contracts**: `build_store` is idempotent (INSERT OR REPLACE + per-file
   manifest mtimes in `data/sqlite_state.json`) and builds from tmp fixture
   sources in tests (never real `data/`); ingredients without `ItemCode` keep
@@ -242,15 +244,31 @@ test (prove the source is fine) or recording a deliberate contract change
   they advance on chat/log scans or user edits); glogger's own CDN mirrors,
   UI-planning tables, parsed per-snapshot projections, and chat/log internals
   are skipped; the ingest is a no-op (not an error) when the source is absent.
+  `resolve_glogger_db` / `resolve_session_dir` make the cross-machine
+  (Windows game box → Linux landing path) case zero-arg: explicit arg >
+  `PGRAG_GLOGGER_DB`/`PGRAG_SESSION_DIR` env > landing path when present
+  (`data/incoming/glogger.db`, `data/incoming/session`) > platform default;
+  env/landing are treated as explicit (no Personal glogger fallback).
+  `refresh_store` threads `session_dir`/`glogger_db` through to both ingesters
+  (used by chat preflight and the stall-price script).
   `scripts/sync_glogger.py` (`mise sync-glogger`) opens the existing store
   and runs only `ingest_glogger` + `glogger_indexes` + commit — no session
-  parse, no corpus rebuild. `agentic_chat._preflight_sync` refreshes session
-  - glogger data before any chat (`--no-sync` skips), prints only tables with
+  parse, no corpus rebuild; it exits nonzero on a missing source (names the
+  resolved path) unless `--allow-missing`. `scripts/pull_glogger.py` pulls a
+  glogger snapshot over SSH/Tailscale (sqlite3 `.backup`, fallback db+wal+shm)
+  or runs `$PGRAG_GLOGGER_PULL`; `scripts/pull_session.py` pulls ChatLogs via
+  tar-over-ssh (host defaults to `PGRAG_GLOGGER_SSH_HOST`).
+  `scripts/stall_price.py` (`mise stall-price`) is the deterministic pricing
+  report: optional pull, refresh, then stall_inventory + per-item stall comps
+  via `execute_tool` (no LLM, no duplicated SQL).
+  `agentic_chat._preflight_sync` refreshes session
+  + glogger data before any chat (`--no-sync` skips), prints only tables with
   nonzero row counts, and degrades to a printed note instead of raising when
   a source is unreadable.
 - **Change ⇒** `uv run pytest tests/test_sqlstore_build.py
   tests/test_session_ingest.py tests/test_glogger_ingest.py
-  tests/test_preflight_sync.py tests/test_sync_glogger.py` (+ the file you
+  tests/test_preflight_sync.py tests/test_sync_glogger.py
+  tests/test_stall_price.py` (+ the file you
   edited), then `mise sql-store` and `mise lint` plus format-clean.
 - **Fixture hazard**: the `build_store` defaults are LIVE sources (real game
   dir, real glogger DB) — a fixture that omits `session_dir=`/`glogger_db=`

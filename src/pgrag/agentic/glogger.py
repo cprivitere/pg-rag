@@ -37,6 +37,26 @@ from pgrag.agentic.store import MANIFEST_PATH
 # as fallback so the store never silently loses the glogger source.
 DEFAULT_GLOGGER_DB = Path.home() / "AppData" / "Roaming" / "glogger.Release" / "glogger.db"
 PERSONAL_GLOGGER_DB = Path.home() / "AppData" / "Roaming" / "glogger.Personal" / "glogger.db"
+# Linux-side landing path for a snapshot pushed from the Windows game box.
+DEFAULT_GLOGGER_LANDING = Path("data/incoming/glogger.db")
+
+
+def resolve_glogger_db(explicit: str | Path | None = None) -> tuple[Path, bool]:
+    """Resolve the glogger DB path.
+
+    Returns ``(path, explicit)`` where *explicit* means the caller/env chose the
+    path (no Personal-build fallback). Precedence: explicit arg > PGRAG_GLOGGER_DB
+    env > landing path (when it exists) > platform default.
+    """
+    if explicit is not None:
+        return Path(explicit), True
+    env = os.environ.get("PGRAG_GLOGGER_DB")
+    if env:
+        return Path(env), True
+    if DEFAULT_GLOGGER_LANDING.exists():
+        return DEFAULT_GLOGGER_LANDING, True
+    return DEFAULT_GLOGGER_DB, False
+
 
 # id-keyed event-log tables: copied incrementally by id > watermark.
 # (source table, our PK is the source's id) — column sets are identical to
@@ -498,8 +518,8 @@ def ingest_glogger(
     for an absent glogger install. Witness/baseline/state re-copies propagate
     source deletions on the next sync; id-watermarked event tables do not.
     """
-    src = Path(glogger_db or DEFAULT_GLOGGER_DB)
-    if not src.exists() and glogger_db is None and PERSONAL_GLOGGER_DB.exists():
+    src, explicit = resolve_glogger_db(glogger_db)
+    if not src.exists() and not explicit and PERSONAL_GLOGGER_DB.exists():
         # Release build absent — fall back to the legacy Personal install
         # so the store never silently loses the glogger source.
         src = PERSONAL_GLOGGER_DB

@@ -25,7 +25,6 @@ def store(tmp_path, monkeypatch):
     (session / "ChatLogs" / "Chat-26-10-01.log").write_text(
         "26-10-01 10:00:00\t[Nearby] Tester: hello\n", encoding="utf-8"
     )
-    monkeypatch.setattr("pgrag.agentic.store.DEFAULT_SESSION_DIR", session)
     # Redirect the manifest too: it lives at data/sqlite_state.json (real) and
     # carries live watermarks that would suppress the fixture's new rows.
     import pgrag.agentic.glogger as glogger
@@ -57,15 +56,17 @@ def store(tmp_path, monkeypatch):
     )
     g.commit()
     g.close()
+    # Env takes precedence over platform defaults / landing paths (the real
+    # ones may exist on this machine); pin both sources to fixtures.
+    monkeypatch.setenv("PGRAG_SESSION_DIR", str(session))
+    monkeypatch.setenv("PGRAG_GLOGGER_DB", str(gsrc))
     return db, gsrc
 
 
 def test_preflight_sync_refreshes_and_prints_changes(store, monkeypatch, capsys):
-    db, gsrc = store
-    import pgrag.agentic.glogger as glogger
+    db, _gsrc = store
     from pgrag.agentic.store import refresh_store
 
-    monkeypatch.setattr(glogger, "DEFAULT_GLOGGER_DB", gsrc)
     refresh_store(str(db), skip=False)
     out = capsys.readouterr().out
     assert "[sync] refreshed:" in out
@@ -97,12 +98,10 @@ def test_preflight_sync_skip_flag_is_noop(store, capsys):
 
 def test_preflight_sync_broken_source_degrades_to_note(store, monkeypatch, capsys):
     db, gsrc = store
-    import pgrag.agentic.glogger as glogger
     from pgrag.agentic.store import refresh_store
 
     # A corrupt glogger DB must not raise out of the sync — chat proceeds.
     gsrc.write_bytes(b"not a sqlite file")
-    monkeypatch.setattr(glogger, "DEFAULT_GLOGGER_DB", gsrc)
     refresh_store(str(db), skip=False)
     out = capsys.readouterr().out
     assert "[sync]" in out

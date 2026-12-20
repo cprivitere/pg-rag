@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
 from pathlib import Path
@@ -33,6 +34,25 @@ MANIFEST_PATH = Path("data/sqlite_state.json")
 # Unity's LocalLow sits directly under the user profile (not under
 # %LOCALAPPDATA%): ~/AppData/LocalLow/Elder Game/Project Gorgon.
 DEFAULT_SESSION_DIR = Path.home() / "AppData" / "LocalLow" / "Elder Game" / "Project Gorgon"
+# Linux-side landing dir for session data pulled from the Windows game box.
+DEFAULT_SESSION_LANDING = Path("data/incoming/session")
+
+
+def resolve_session_dir(explicit: str | Path | None = None) -> Path:
+    """Resolve the game session dir (ChatLogs/Reports).
+
+    Precedence: explicit arg > PGRAG_SESSION_DIR env > landing (when it exists)
+    > platform default.
+    """
+    if explicit is not None:
+        return Path(explicit)
+    env = os.environ.get("PGRAG_SESSION_DIR")
+    if env:
+        return Path(env)
+    if DEFAULT_SESSION_LANDING.exists():
+        return DEFAULT_SESSION_LANDING
+    return DEFAULT_SESSION_DIR
+
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
@@ -644,7 +664,7 @@ def build_store(
     if not cdn_dir.exists():
         raise FileNotFoundError(f"CDN dir not found at {cdn_dir}")
     wiki_dir = Path(wiki_dir or WIKI_DIR)
-    session_dir = Path(session_dir) if session_dir else DEFAULT_SESSION_DIR
+    session_dir = resolve_session_dir(session_dir)
 
     db_file = Path(db_path)
     db_file.parent.mkdir(parents=True, exist_ok=True)
@@ -690,7 +710,13 @@ def build_store(
     return counts
 
 
-def refresh_store(store_path: str = DEFAULT_DB_PATH, *, skip: bool = False) -> dict[str, int]:
+def refresh_store(
+    store_path: str = DEFAULT_DB_PATH,
+    *,
+    skip: bool = False,
+    session_dir: str | Path | None = None,
+    glogger_db: str | Path | None = None,
+) -> dict[str, int]:
     """Refresh the live play-history sources in an existing store.
 
     Chat re-ingests changed log files; glogger's event tables are watermark-
@@ -715,9 +741,9 @@ def refresh_store(store_path: str = DEFAULT_DB_PATH, *, skip: bool = False) -> d
     try:
         conn = sqlite3.connect(store_path)
         try:
-            counts = ingest_session(conn, DEFAULT_SESSION_DIR)
+            counts = ingest_session(conn, resolve_session_dir(session_dir))
             try:
-                counts.update(ingest_glogger(conn))
+                counts.update(ingest_glogger(conn, glogger_db))
             except Exception as gexc:
                 # Session data may have committed above; report it accurately
                 # instead of claiming the store is untouched.

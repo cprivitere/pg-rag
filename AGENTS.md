@@ -171,12 +171,13 @@ corpus_search, corpus_get_doc, player_state`.
 
 Python ≥3.15, managed with `uv`. `mise tasks` lists everything. The
 `mise.toml` `[tasks]` set is exactly: `test`, `sync-fast`, `sync-full`,
-`sync-wiki`, `sql-store`, `sync-glogger`, `chat`, `agentic-tune`, `golden`,
+`sync-wiki`, `sql-store`, `sync-glogger`, `pull-glogger`, `pull-session`,
+`pull-all`, `stall-price`, `chat`, `agentic-tune`, `golden`,
 `golden-short`, `golden-one`, `golden-type`, `golden-flaky`,
 `golden-flaky-list`, `debug-llm`, `chatui`, `llm-start`, `llm-stop`,
 `chatui-start`, `chatui-stop`, `start`, `stop`, `status`, `drift`,
-`compliance`, `logs`, `tail-llm`, `lint`, `format`, `lint-all`. Service tasks
-(`llm-start`, `llm-stop`, `chatui-start`, `chatui-stop`) run
+`compliance`, `logs`, `tail-llm`, `lint`, `format`, `lint-all`. Service
+tasks (`llm-start`, `llm-stop`, `chatui-start`, `chatui-stop`) run
 `scripts/services.py`; the `.mise/tasks/` directory is gone.
 
 ```sh
@@ -185,7 +186,11 @@ uv run pgrag download-cdn           # fetch CDN json
 mise sync-fast / sync-full          # CDN (+wiki) → rebuild the store incl. generated corpus (aliases sy/syf)
 mise sync-wiki                      # converge wiki to current source, then rebuild the store (alias syw)
 mise sql-store (alias sq)           # build data/sqlite_gorgon.db: CDN + wiki + generated corpus + session + glogger
+mise pull-glogger (alias pgl)       # pull glogger snapshot from Windows (sqlite3 backup over SSH)
+mise pull-session (alias pss)       # pull session ChatLogs from Windows (tar-over-ssh)
+mise pull-all (alias pa)            # pull glogger + session logs
 mise sync-glogger (alias sgl)       # sync only glogger play-history (incl. baselines) into the existing store — no corpus rebuild, seconds
+mise stall-price (alias sp)         # deterministic stall pricing report (pull glogger+session, sync, comps; no LLM)
 mise chat (alias c)                  # agentic CLI chat over the SQLite store (tool loop; needs only LLM :8080)
 mise golden                         # full golden eval through the loop (LLM only; LONG — batch it in the background)
 mise golden-short                   # the 8-case fast tier (alias gds)
@@ -385,9 +390,9 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **571 collected / 85 deselected / 486 default** (asserted by `mise drift`
+  **587 collected / 85 deselected / 502 default** (asserted by `mise drift`
   against a real collection) — the 85 being 16 data-heavy tests + the 69
-  parametrized golden cases, so the default offline run leaves **486** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **502** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over

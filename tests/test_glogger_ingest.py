@@ -167,6 +167,8 @@ def test_personal_fallback_when_release_absent(tmp_path, manifests, monkeypatch)
     )
     c.commit()
     c.close()
+    monkeypatch.delenv("PGRAG_GLOGGER_DB", raising=False)
+    monkeypatch.setattr(glogger, "DEFAULT_GLOGGER_LANDING", tmp_path / "no-landing.db")
     monkeypatch.setattr(glogger, "DEFAULT_GLOGGER_DB", release / "glogger.db")
     monkeypatch.setattr(glogger, "PERSONAL_GLOGGER_DB", src_db)
 

@@ -36,18 +36,23 @@ def _print_sources(result: dict) -> None:
         print(f"  {t['tool']} ({t['rows_or_len']} chars, {t['ms']}ms) {detail}".rstrip())
 
 
-def _preflight_sync(store: str, skip: bool) -> None:
+def _preflight_sync(
+    store: str,
+    skip: bool,
+    session_dir: str | None = None,
+    glogger_db: str | None = None,
+) -> None:
     """Refresh live-session + glogger data in the store before the REPL/one-shot
     query, so chat always sees current game state. The implementation lives in
     `pgrag.agentic.store.refresh_store` — shared with the Gradio chat
     (`scripts/rag_chat.py`), which refreshes once at startup."""
-    refresh_store(store, skip=skip)
+    refresh_store(store, skip=skip, session_dir=session_dir, glogger_db=glogger_db)
 
 
 def repl(args) -> int:
     history: list[dict] = []
     show_trace = args.trace
-    _preflight_sync(args.store, args.no_sync)
+    _preflight_sync(args.store, args.no_sync, args.session_dir, args.glogger_db)
     if args.question:
         try:
             result = run_loop(
@@ -110,6 +115,16 @@ def main() -> int:
         "--no-sync",
         action="store_true",
         help="skip the pre-chat session+glogger store refresh (default: sync runs)",
+    )
+    parser.add_argument(
+        "--session-dir",
+        default=None,
+        help="game session dir (default: PGRAG_SESSION_DIR / platform default)",
+    )
+    parser.add_argument(
+        "--glogger-db",
+        default=None,
+        help="glogger sqlite path (default: PGRAG_GLOGGER_DB / landing / platform default)",
     )
     args = parser.parse_args()
     return repl(args)

@@ -16,6 +16,22 @@ LOGS_DIR = "{{ config_root }}/logs"
 LLM_MODEL = "ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M"
 LLM_FLAGS = "--no-mmproj -ngl 999 -fa on -c 65536 -ctk q8_0 -ctv q8_0 --reasoning-budget 4096"
 
+# Glogger (Windows game box) -> Linux landing path. Linux can pull the snapshot
+# over SSH/Tailscale (built-in) or you can supply a custom pull command.
+# Resolution: explicit arg > PGRAG_GLOGGER_DB > data/incoming/glogger.db (if it
+# exists) > platform default (%APPDATA%/glogger.Release/glogger.db).
+PGRAG_GLOGGER_DB = "{{ config_root }}/data/incoming/glogger.db"
+PGRAG_GLOGGER_SSH_HOST = "cprivitere@scamper"  # Windows game box (Tailscale/SSH)
+# PGRAG_GLOGGER_REMOTE_DB = "AppData/Roaming/glogger.Release/glogger.db"  # default: Windows home-relative
+# PGRAG_GLOGGER_PULL = ""  # optional full override command; wins over SSH_HOST
+
+# Session ChatLogs (same Windows box). Pulls ChatLogs/ via tar-over-ssh.
+# Defaults host to PGRAG_GLOGGER_SSH_HOST; local landing: data/incoming/session.
+# PGRAG_SESSION_SSH_HOST = ""  # defaults to PGRAG_GLOGGER_SSH_HOST
+# PGRAG_SESSION_REMOTE_DIR = "AppData/LocalLow/Elder Game/Project Gorgon"
+PGRAG_SESSION_DIR = "{{ config_root }}/data/incoming/session"
+# PGRAG_SESSION_PULL = ""  # optional full override command; wins over SSH host
+
 [task_config]
 # No global shell: the default per-OS shell (`sh -o errexit -c` / `cmd /c`) runs
 # every `uv run …` task, so the task set is usable on POSIX without PowerShell.
@@ -67,6 +83,26 @@ alias = "sq"
 description = "Sync only the glogger play-history tables into the existing store (no session parse, no corpus rebuild; seconds)"
 run = "uv run python scripts/sync_glogger.py"
 alias = "sgl"
+
+[tasks."pull-glogger"]
+description = "Run PGRAG_GLOGGER_PULL to refresh the local glogger snapshot (no-op message if unset)"
+run = "uv run python scripts/pull_glogger.py"
+alias = "pgl"
+
+[tasks."pull-session"]
+description = "Pull session ChatLogs from the Windows game box (tar-over-ssh; defaults to PGRAG_GLOGGER_SSH_HOST)"
+run = "uv run python scripts/pull_session.py"
+alias = "pss"
+
+[tasks."pull-all"]
+description = "Pull glogger snapshot + session ChatLogs from the Windows game box"
+depends = ["pull-glogger", "pull-session"]
+alias = "pa"
+
+[tasks."stall-price"]
+description = "Deterministic stall pricing report (pull glogger+session, sync store, comps; no LLM)"
+run = "uv run python scripts/stall_price.py"
+alias = "sp"
 
 [tasks.chat]
 description = "Agentic CLI chat over the SQLite store (tool loop; needs only LLM :8080)"
