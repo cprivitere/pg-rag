@@ -168,7 +168,13 @@ def load_checkpoint(*, full: bool) -> dict | None:
 
 
 def save_checkpoint(
-    *, titles=None, touched=None, enum_state=None, pageids=None, allpages_state=None
+    *,
+    titles=None,
+    touched=None,
+    enum_state=None,
+    pageids=None,
+    allpages_state=None,
+    mode=None,
 ) -> None:
     path = _checkpoint_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -180,6 +186,7 @@ def save_checkpoint(
     data = {
         "version": CHECKPOINT_VERSION,
         "created_at": datetime.now(UTC).isoformat(),
+        "mode": mode,
         "titles": titles,
         "touched": touched_out,
         "blocked": blocked,
@@ -522,6 +529,8 @@ def fetch_timestamps(
                 touched[page_info["title"]] = page_info["touched"]
         if on_batch is not None:
             on_batch(touched)
+        if idx < len(batches):
+            time.sleep(BASE_DELAY)
     return touched
 
 
@@ -702,8 +711,11 @@ def main(*, full: bool = False, allpages: bool = True, enumerate_only: bool = Fa
     if allpages:
         is_complete_allpages = (
             bool(checkpoint_titles)
-            and "pageids" in (checkpoint or {})
             and not checkpoint_allpages.get("continue")
+            and (
+                checkpoint.get("mode") == "allpages"
+                or ("mode" not in (checkpoint or {}) and bool(checkpoint.get("pageids")))
+            )
         )
         if is_complete_allpages:
             unique_titles = checkpoint_titles
@@ -716,24 +728,41 @@ def main(*, full: bool = False, allpages: bool = True, enumerate_only: bool = Fa
                 f"{len(unique_titles)} titles cached. Use --full to ignore."
             )
         else:
-            if checkpoint_allpages.get("pages"):
+            ap = checkpoint_allpages if checkpoint_allpages else None
+            if ap and ap.get("pages") and not ap.get("continue") and not checkpoint_titles:
+                titles = list(ap.get("pages", []))
+                touched_map = dict(ap.get("touched", {}))
+                pageid_map = dict(ap.get("pageids", {}))
+                unique_titles = list(dict.fromkeys(titles))
+                have_complete_timestamps = True
                 print(
-                    f"[{_ts()}] Resuming allpages enumeration "
-                    f"({len(checkpoint_allpages.get('pages', []))} pages so far)..."
+                    f"[{_ts()}] Recovered completed allpages enumeration from checkpoint: "
+                    f"{len(unique_titles)} pages."
+                )
+                save_checkpoint(
+                    titles=unique_titles, touched=touched_map, pageids=pageid_map, mode="allpages"
                 )
             else:
-                print(f"[{_ts()}] Enumerating all ns=0 pages via allpages...")
+                if ap and ap.get("pages"):
+                    print(
+                        f"[{_ts()}] Resuming allpages enumeration "
+                        f"({len(ap.get('pages', []))} pages so far)..."
+                    )
+                else:
+                    print(f"[{_ts()}] Enumerating all ns=0 pages via allpages...")
 
-            def _on_allpages_batch(state):
-                save_checkpoint(allpages_state=state)
+                def _on_allpages_batch(state):
+                    save_checkpoint(allpages_state=state, mode="allpages")
 
-            titles, touched_map, pageid_map = enumerate_allpages(
-                session, on_batch=_on_allpages_batch, resume=checkpoint_allpages or None
-            )
-            unique_titles = list(dict.fromkeys(titles))
-            have_complete_timestamps = True
-            print(f"[{_ts()}] Allpages enumeration: {len(unique_titles)} ns=0 pages.")
-            save_checkpoint(titles=unique_titles, touched=touched_map, pageids=pageid_map)
+                titles, touched_map, pageid_map = enumerate_allpages(
+                    session, on_batch=_on_allpages_batch, resume=ap or None
+                )
+                unique_titles = list(dict.fromkeys(titles))
+                have_complete_timestamps = True
+                print(f"[{_ts()}] Allpages enumeration: {len(unique_titles)} ns=0 pages.")
+                save_checkpoint(
+                    titles=unique_titles, touched=touched_map, pageids=pageid_map, mode="allpages"
+                )
     else:
         if checkpoint_titles:
             unique_titles = checkpoint_titles
@@ -756,7 +785,8 @@ def main(*, full: bool = False, allpages: bool = True, enumerate_only: bool = Fa
                         "done_flat": sorted(done_flat),
                         "done_recursive": sorted(done_recursive),
                         "recursive_partial": recursive_partial,
-                    }
+                    },
+                    mode="categories",
                 )
 
             resuming_enum = bool(all_titles or done_flat or done_recursive or recursive_partial)
@@ -858,7 +888,7 @@ def main(*, full: bool = False, allpages: bool = True, enumerate_only: bool = Fa
             unique_titles = list(dict.fromkeys(all_titles))
             total_count = len(unique_titles)
             print(f"[{_ts()}] Queue verified. Found {total_count} unique items to evaluate.")
-            save_checkpoint(titles=unique_titles, touched={})
+            save_checkpoint(titles=unique_titles, touched={}, mode="categories")
 
     if enumerate_only:
         print(f"[{_ts()}] Enumerate-only: {len(unique_titles)} titles.")
@@ -891,11 +921,18 @@ def main(*, full: bool = False, allpages: bool = True, enumerate_only: bool = Fa
 
             def _on_batch(partial: dict[str, str | None]) -> None:
                 merged = {**cached_touched, **partial}
-                save_checkpoint(titles=unique_titles, touched=merged, pageids=pageid_map)
+                save_checkpoint(
+                    titles=unique_titles, touched=merged, pageids=pageid_map, mode="categories"
+                )
 
             fetched = fetch_timestamps(session, remaining, on_batch=_on_batch)
             cached_touched.update(fetched)
-            save_checkpoint(titles=unique_titles, touched=cached_touched, pageids=pageid_map)
+            save_checkpoint(
+                titles=unique_titles,
+                touched=cached_touched,
+                pageids=pageid_map,
+                mode="categories",
+            )
         elif cached_touched:
             print(f"[{_ts()}]   All {len(cached_touched)} timestamps loaded from checkpoint.")
 
