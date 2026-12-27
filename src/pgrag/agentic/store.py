@@ -60,11 +60,9 @@ def resolve_session_dir(explicit: str | Path | None = None) -> Path:
         if not shipped_default:
             # Also match absolute env pointing at the landing suffix (different cwd).
             try:
-                shipped_default = (
-                    env_path.as_posix()
-                    .rstrip("/")
-                    .endswith(DEFAULT_SESSION_LANDING.as_posix().rstrip("/"))
-                )
+                p = env_path.as_posix().rstrip("/")
+                s = DEFAULT_SESSION_LANDING.as_posix().rstrip("/")
+                shipped_default = p == s or p.endswith("/" + s)
             except Exception:
                 shipped_default = False
         if shipped_default:

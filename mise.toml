@@ -18,10 +18,10 @@ LLM_FLAGS = "--no-mmproj -ngl 999 -fa on -c 65536 -ctk q8_0 -ctv q8_0 --reasonin
 
 # Glogger (Windows game box) -> Linux landing path. Linux can pull the snapshot
 # over SSH/Tailscale (built-in) or you can supply a custom pull command.
-# Resolution: explicit arg > existing PGRAG_GLOGGER_DB env > existing landing
-# (data/incoming/glogger.db) > existing platform default
-# (%APPDATA%/glogger.Release/glogger.db). No hardcoded default: on Windows the
-# real local DB wins; on Linux a pulled landing file wins.
+# Resolution: explicit arg > existing PGRAG_GLOGGER_DB env > existing platform
+# default (%APPDATA%/glogger.Release/glogger.db) > existing landing
+# (data/incoming/glogger.db). No hardcoded default: on Windows the real local
+# DB wins; on Linux a pulled landing file wins.
 # PGRAG_GLOGGER_DB = "{{ config_root }}/data/incoming/glogger.db"  # explicit override/landing target
 # PGRAG_GLOGGER_SSH_HOST = "user@windows-host"  # Windows game box (Tailscale/SSH); enables mise pull-glogger/pull-session
 # PGRAG_GLOGGER_REMOTE_DB = "AppData/Roaming/glogger.Release/glogger.db"  # default: Windows home-relative
