@@ -60,7 +60,17 @@ def resolve_glogger_db(explicit: str | Path | None = None) -> tuple[Path, bool]:
         try:
             shipped_default = env_path.resolve() == DEFAULT_GLOGGER_LANDING.resolve()
         except Exception:
-            shipped_default = str(env_path) == str(DEFAULT_GLOGGER_LANDING)
+            shipped_default = False
+        if not shipped_default:
+            # Also match absolute env pointing at the landing suffix (different cwd).
+            try:
+                shipped_default = (
+                    env_path.as_posix()
+                    .rstrip("/")
+                    .endswith(DEFAULT_GLOGGER_LANDING.as_posix().rstrip("/"))
+                )
+            except Exception:
+                shipped_default = False
         if shipped_default:
             env_path = None
 
