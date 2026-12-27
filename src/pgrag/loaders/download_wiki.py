@@ -142,6 +142,10 @@ def _checkpoint_path():
     return WIKI_DIR / ".sync_checkpoint.json"
 
 
+def _ts() -> str:
+    return datetime.now(UTC).strftime("%H:%M:%S")
+
+
 def load_checkpoint(*, full: bool) -> dict | None:
     path = _checkpoint_path()
     if full or not path.exists():
@@ -678,10 +682,6 @@ def remove_orphan_files(meta: dict) -> int:
     if removed:
         print(f"[{_ts()}]   Removed {removed} orphaned .txt file(s) not in meta")
     return removed
-
-
-def _ts() -> str:
-    return datetime.now(UTC).strftime("%H:%M:%S")
 
 
 def main(*, full: bool = False, allpages: bool = True, enumerate_only: bool = False) -> int:
