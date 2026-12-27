@@ -46,8 +46,8 @@ def resolve_glogger_db(explicit: str | Path | None = None) -> tuple[Path, bool]:
 
     Returns ``(path, explicit)`` where *explicit* means the caller/env chose the
     path (no Personal-build fallback). Precedence: explicit arg > existing
-    PGRAG_GLOGGER_DB env > existing landing path > existing platform default >
-    env/landing/platform default as a target when nothing exists yet.
+    PGRAG_GLOGGER_DB env > existing platform default > existing landing path >
+    landing/platform default as a target when nothing exists yet.
 
     A PGRAG_GLOGGER_DB env pointing at the shipped landing path but missing is
     treated as unset so a real local DB still wins on Windows.
@@ -78,10 +78,10 @@ def resolve_glogger_db(explicit: str | Path | None = None) -> tuple[Path, bool]:
         return env_path, True
     if env_path:
         return env_path, True
-    if DEFAULT_GLOGGER_LANDING.exists():
-        return DEFAULT_GLOGGER_LANDING, True
     if DEFAULT_GLOGGER_DB.exists():
         return DEFAULT_GLOGGER_DB, False
+    if DEFAULT_GLOGGER_LANDING.exists():
+        return DEFAULT_GLOGGER_LANDING, True
     # Nothing local: use the landing path as a stable pull/sync target.
     if not DEFAULT_GLOGGER_DB.parent.exists():
         return DEFAULT_GLOGGER_LANDING, False

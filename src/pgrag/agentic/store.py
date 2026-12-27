@@ -41,9 +41,9 @@ DEFAULT_SESSION_LANDING = Path("data/incoming/session")
 def resolve_session_dir(explicit: str | Path | None = None) -> Path:
     """Resolve the game session dir (ChatLogs/Reports).
 
-    Precedence: explicit arg > existing PGRAG_SESSION_DIR env > existing landing
-    path > existing platform default > env/landing/platform default target when
-    nothing exists yet.
+    Precedence: explicit arg > existing PGRAG_SESSION_DIR env > existing platform
+    default > existing landing path > landing/platform default target when nothing
+    exists yet.
 
     A PGRAG_SESSION_DIR env pointing at the shipped landing path but missing is
     treated as unset so a real local session dir still wins on Windows.
@@ -74,10 +74,10 @@ def resolve_session_dir(explicit: str | Path | None = None) -> Path:
         return env_path
     if env_path:
         return env_path
-    if DEFAULT_SESSION_LANDING.exists():
-        return DEFAULT_SESSION_LANDING
     if DEFAULT_SESSION_DIR.exists():
         return DEFAULT_SESSION_DIR
+    if DEFAULT_SESSION_LANDING.exists():
+        return DEFAULT_SESSION_LANDING
     if not DEFAULT_SESSION_DIR.parent.exists():
         return DEFAULT_SESSION_LANDING
     return DEFAULT_SESSION_DIR

@@ -123,14 +123,29 @@ def test_resolve_glogger_db_landing_when_present(tmp_path, monkeypatch):
     landing.write_bytes(b"")
     monkeypatch.delenv("PGRAG_GLOGGER_DB", raising=False)
     monkeypatch.setattr(glogger, "DEFAULT_GLOGGER_LANDING", landing)
+    monkeypatch.setattr(glogger, "DEFAULT_GLOGGER_DB", tmp_path / "no-default.db")
     path, is_explicit = glogger.resolve_glogger_db(None)
     assert path == landing
     assert is_explicit is True
 
 
+def test_resolve_glogger_db_platform_default_wins_over_landing(tmp_path, monkeypatch):
+    landing = tmp_path / "landing.db"
+    landing.write_bytes(b"")
+    default = tmp_path / "default.db"
+    default.write_bytes(b"")
+    monkeypatch.delenv("PGRAG_GLOGGER_DB", raising=False)
+    monkeypatch.setattr(glogger, "DEFAULT_GLOGGER_LANDING", landing)
+    monkeypatch.setattr(glogger, "DEFAULT_GLOGGER_DB", default)
+    path, is_explicit = glogger.resolve_glogger_db(None)
+    assert path == default
+    assert is_explicit is False
+
+
 def test_resolve_glogger_db_platform_default_when_no_override(tmp_path, monkeypatch):
     monkeypatch.delenv("PGRAG_GLOGGER_DB", raising=False)
     monkeypatch.setattr(glogger, "DEFAULT_GLOGGER_LANDING", tmp_path / "missing.db")
+    monkeypatch.setattr(glogger, "DEFAULT_GLOGGER_DB", tmp_path / "also-missing.db")
     path, is_explicit = glogger.resolve_glogger_db(None)
     assert path == glogger.DEFAULT_GLOGGER_DB
     assert is_explicit is False
@@ -144,8 +159,9 @@ def test_resolve_session_dir_precedence(tmp_path, monkeypatch):
     assert resolve_session_dir(None) == env_dir
     monkeypatch.delenv("PGRAG_SESSION_DIR", raising=False)
     monkeypatch.setattr("pgrag.agentic.store.DEFAULT_SESSION_LANDING", tmp_path / "no-landing")
+    monkeypatch.setattr("pgrag.agentic.store.DEFAULT_SESSION_DIR", tmp_path / "no-default")
     resolved = resolve_session_dir(None)
-    assert resolved.name == "Project Gorgon"
+    assert resolved == tmp_path / "no-default"
 
 
 def test_resolve_session_dir_landing_when_present(tmp_path, monkeypatch):
@@ -153,7 +169,19 @@ def test_resolve_session_dir_landing_when_present(tmp_path, monkeypatch):
     landing.mkdir()
     monkeypatch.delenv("PGRAG_SESSION_DIR", raising=False)
     monkeypatch.setattr("pgrag.agentic.store.DEFAULT_SESSION_LANDING", landing)
+    monkeypatch.setattr("pgrag.agentic.store.DEFAULT_SESSION_DIR", tmp_path / "no-default")
     assert resolve_session_dir(None) == landing
+
+
+def test_resolve_session_dir_default_wins_over_landing(tmp_path, monkeypatch):
+    landing = tmp_path / "landing"
+    landing.mkdir()
+    default = tmp_path / "default"
+    default.mkdir()
+    monkeypatch.delenv("PGRAG_SESSION_DIR", raising=False)
+    monkeypatch.setattr("pgrag.agentic.store.DEFAULT_SESSION_LANDING", landing)
+    monkeypatch.setattr("pgrag.agentic.store.DEFAULT_SESSION_DIR", default)
+    assert resolve_session_dir(None) == default
 
 
 def test_sync_glogger_missing_source_exits_1(tmp_path, monkeypatch, capsys):
