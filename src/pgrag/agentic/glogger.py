@@ -45,16 +45,36 @@ def resolve_glogger_db(explicit: str | Path | None = None) -> tuple[Path, bool]:
     """Resolve the glogger DB path.
 
     Returns ``(path, explicit)`` where *explicit* means the caller/env chose the
-    path (no Personal-build fallback). Precedence: explicit arg > PGRAG_GLOGGER_DB
-    env > landing path (when it exists) > platform default.
+    path (no Personal-build fallback). Precedence: explicit arg > existing
+    PGRAG_GLOGGER_DB env > existing landing path > existing platform default >
+    env/landing/platform default as a target when nothing exists yet.
+
+    A PGRAG_GLOGGER_DB env pointing at the shipped landing path but missing is
+    treated as unset so a real local DB still wins on Windows.
     """
     if explicit is not None:
         return Path(explicit), True
     env = os.environ.get("PGRAG_GLOGGER_DB")
-    if env:
-        return Path(env), True
+    env_path = Path(env) if env else None
+    if env_path and not env_path.exists():
+        try:
+            shipped_default = env_path.resolve() == DEFAULT_GLOGGER_LANDING.resolve()
+        except Exception:
+            shipped_default = str(env_path) == str(DEFAULT_GLOGGER_LANDING)
+        if shipped_default:
+            env_path = None
+
+    if env_path and env_path.exists():
+        return env_path, True
+    if env_path:
+        return env_path, True
     if DEFAULT_GLOGGER_LANDING.exists():
         return DEFAULT_GLOGGER_LANDING, True
+    if DEFAULT_GLOGGER_DB.exists():
+        return DEFAULT_GLOGGER_DB, False
+    # Nothing local: use the landing path as a stable pull/sync target.
+    if not DEFAULT_GLOGGER_DB.parent.exists():
+        return DEFAULT_GLOGGER_LANDING, False
     return DEFAULT_GLOGGER_DB, False
 
 

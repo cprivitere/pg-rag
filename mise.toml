@@ -18,18 +18,21 @@ LLM_FLAGS = "--no-mmproj -ngl 999 -fa on -c 65536 -ctk q8_0 -ctv q8_0 --reasonin
 
 # Glogger (Windows game box) -> Linux landing path. Linux can pull the snapshot
 # over SSH/Tailscale (built-in) or you can supply a custom pull command.
-# Resolution: explicit arg > PGRAG_GLOGGER_DB > data/incoming/glogger.db (if it
-# exists) > platform default (%APPDATA%/glogger.Release/glogger.db).
-PGRAG_GLOGGER_DB = "{{ config_root }}/data/incoming/glogger.db"
+# Resolution: explicit arg > existing PGRAG_GLOGGER_DB env > existing landing
+# (data/incoming/glogger.db) > existing platform default
+# (%APPDATA%/glogger.Release/glogger.db). No hardcoded default: on Windows the
+# real local DB wins; on Linux a pulled landing file wins.
+# PGRAG_GLOGGER_DB = "{{ config_root }}/data/incoming/glogger.db"  # explicit override/landing target
 # PGRAG_GLOGGER_SSH_HOST = "user@windows-host"  # Windows game box (Tailscale/SSH); enables mise pull-glogger/pull-session
 # PGRAG_GLOGGER_REMOTE_DB = "AppData/Roaming/glogger.Release/glogger.db"  # default: Windows home-relative
 # PGRAG_GLOGGER_PULL = ""  # optional full override command; wins over SSH_HOST
 
 # Session ChatLogs (same Windows box). Pulls ChatLogs/ via tar-over-ssh.
 # Defaults host to PGRAG_GLOGGER_SSH_HOST; local landing: data/incoming/session.
+# Resolution mirrors glogger (existing local default wins over a missing landing).
+# PGRAG_SESSION_DIR = "{{ config_root }}/data/incoming/session"  # explicit override/landing target
 # PGRAG_SESSION_SSH_HOST = ""  # defaults to PGRAG_GLOGGER_SSH_HOST
 # PGRAG_SESSION_REMOTE_DIR = "AppData/LocalLow/Elder Game/Project Gorgon"
-PGRAG_SESSION_DIR = "{{ config_root }}/data/incoming/session"
 # PGRAG_SESSION_PULL = ""  # optional full override command; wins over SSH host
 
 [task_config]
@@ -267,5 +270,5 @@ yamllint = "latest"
 markdownlint-cli2 = "latest"
 ruff = "latest"
 "github:jdx/arbitre" = "latest"
-"github:boostsecurityio/poutine" = "latest"
+"github:boostsecurityio/poutine" = { version = "latest", os = ["linux", "macos"] }
 "github:bretfisher/gasa" = "latest"
