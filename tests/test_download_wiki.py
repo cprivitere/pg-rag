@@ -136,7 +136,7 @@ def test_v44_skip_delay_uses_base_delay(monkeypatch, tmp_path):
                     }
                 }
             }
-            download_wiki.main()
+            download_wiki.main(allpages=False)
 
         skip_delays = [d for d in delays if d >= 0.1]
         assert all(d >= BASE_DELAY for d in skip_delays if d < 1.0), (
@@ -191,7 +191,7 @@ def test_v50_category_failure_aborts(monkeypatch, tmp_path):
         patch.object(download_wiki, "WIKI_DIR", tmp_path),
     ):
         mock_api.side_effect = RuntimeError("Connection lost")
-        result = download_wiki.main()
+        result = download_wiki.main(allpages=False)
 
     assert result == 1, "should abort on category enumeration failure"
 
@@ -215,7 +215,7 @@ def test_v50_content_fetch_failure_aborts(monkeypatch, tmp_path):
         patch.object(download_wiki, "META_FILE", tmp_path / ".meta.json"),
         patch.object(download_wiki, "WIKI_DIR", tmp_path),
     ):
-        result = download_wiki.main()
+        result = download_wiki.main(allpages=False)
 
     assert result == 1, "should abort on content fetch failure"
 
@@ -246,7 +246,7 @@ def test_v45_absent_title_aborts(tmp_path):
                 }
             }
         }
-        result = download_wiki.main()
+        result = download_wiki.main(allpages=False)
 
     assert result == 1, "should abort when timestamp response is incomplete"
 
@@ -287,7 +287,7 @@ def test_v45_missing_title_deletes_tombstones(tmp_path):
             patch.object(download_wiki, "META_FILE", tmp_path / ".meta.json"),
             patch("pgrag.loaders.download_wiki.load_metadata", return_value=meta),
         ):
-            result = download_wiki.main()
+            result = download_wiki.main(allpages=False)
 
         assert result == 0, "should not abort on explicit missing title"
         assert not stale_file.exists(), "stale .txt for missing page should be deleted"
@@ -310,7 +310,7 @@ def test_v48_category_failure_aborts(tmp_path):
         patch.object(download_wiki, "WIKI_DIR", tmp_path),
         patch.object(download_wiki, "META_FILE", tmp_path / ".meta.json"),
     ):
-        result = download_wiki.main()
+        result = download_wiki.main(allpages=False)
 
     assert result == 1, "should abort on category failure"
 
@@ -513,7 +513,7 @@ def test_skip_existing_pages_download_new_pages(tmp_path):
         patch.object(download_wiki, "RECURSIVE_CATEGORIES", {}),
         patch.object(download_wiki, "META_FILE", tmp_path / ".meta.json"),
     ):
-        result = download_wiki.main()
+        result = download_wiki.main(allpages=False)
 
     assert result == 0
     assert not existing_file.exists() or existing_file.read_text(encoding="utf-8") == "old content"
@@ -566,7 +566,7 @@ def test_stale_metadata_existing_file_still_skipped(tmp_path):
         patch.object(download_wiki, "RECURSIVE_CATEGORIES", {}),
         patch.object(download_wiki, "META_FILE", tmp_path / ".meta.json"),
     ):
-        result = download_wiki.main()
+        result = download_wiki.main(allpages=False)
 
     assert result == 0
     assert existing_file.read_text(encoding="utf-8") == "existing content", (
@@ -610,7 +610,7 @@ def test_wiki_title_extras_join_download_queue(tmp_path):
         patch.object(download_wiki, "META_FILE", tmp_path / ".meta.json"),
         patch.object(download_wiki, "RECURSIVE_CATEGORIES", {}),
     ):
-        result = download_wiki.main()
+        result = download_wiki.main(allpages=False)
 
     assert result == 0
     assert list(tmp_path.glob("Category_Page_*.txt")), "category page downloaded"
@@ -655,7 +655,7 @@ def test_wiki_title_extras_deduped_against_categories(tmp_path):
         patch.object(download_wiki, "META_FILE", tmp_path / ".meta.json"),
         patch.object(download_wiki, "RECURSIVE_CATEGORIES", {}),
     ):
-        result = download_wiki.main()
+        result = download_wiki.main(allpages=False)
 
     assert result == 0
     assert len(list(tmp_path.glob("Peaceableness_*.txt"))) == 1, "deduped to one file"
@@ -833,7 +833,7 @@ def test_waf_block_main_keeps_cached_file_and_touched(tmp_path):
             },
         ),
     ):
-        result = download_wiki.main()
+        result = download_wiki.main(allpages=False)
 
     assert result == 0
     assert blocked_file.read_text(encoding="utf-8") == "cached content"

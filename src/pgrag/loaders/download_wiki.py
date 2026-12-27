@@ -134,6 +134,78 @@ def save_metadata(meta: dict) -> None:
     os.replace(temp_path, META_FILE)
 
 
+CHECKPOINT_VERSION = 3
+CHECKPOINT_TTL_SECONDS = 24 * 60 * 60
+
+
+def _checkpoint_path():
+    return WIKI_DIR / ".sync_checkpoint.json"
+
+
+def load_checkpoint(*, full: bool) -> dict | None:
+    path = _checkpoint_path()
+    if full or not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if data.get("version") not in {1, 2, CHECKPOINT_VERSION}:
+        return None
+    created = data.get("created_at")
+    if not created:
+        return None
+    try:
+        created_at = datetime.fromisoformat(created)
+    except Exception:
+        return None
+    age = (datetime.now(UTC) - created_at).total_seconds()
+    if age < 0 or age > CHECKPOINT_TTL_SECONDS:
+        if age > CHECKPOINT_TTL_SECONDS:
+            print(f"[{_ts()}] Resume checkpoint is {age / 3600:.1f}h old (>24h), ignoring.")
+        return None
+    return data
+
+
+def save_checkpoint(
+    *, titles=None, touched=None, enum_state=None, pageids=None, allpages_state=None
+) -> None:
+    path = _checkpoint_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    blocked = []
+    touched_out = {}
+    if touched is not None:
+        blocked = [t for t, v in touched.items() if v is _BLOCKED_MARKER]
+        touched_out = {t: v for t, v in touched.items() if v is not _BLOCKED_MARKER}
+    data = {
+        "version": CHECKPOINT_VERSION,
+        "created_at": datetime.now(UTC).isoformat(),
+        "titles": titles,
+        "touched": touched_out,
+        "blocked": blocked,
+        "pageids": pageids or {},
+        "enum": enum_state,
+        "allpages": allpages_state,
+    }
+    temp_path = path.with_suffix(".tmp")
+    temp_path.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(temp_path, path)
+
+
+def clear_checkpoint() -> None:
+    path = _checkpoint_path()
+    with contextlib.suppress(Exception):
+        if path.exists():
+            path.unlink()
+
+
+def restore_touched_map(data: dict) -> dict[str, str | None]:
+    touched = dict(data.get("touched", {}))
+    for title in data.get("blocked", []):
+        touched[title] = _BLOCKED_MARKER
+    return touched
+
+
 def make_session() -> requests.Session:
     session = requests.Session()
     session.headers.update({"User-Agent": USER_AGENT})
@@ -202,16 +274,100 @@ def enumerate_category_pages(session: requests.Session, category_name: str) -> l
     return pages
 
 
+def enumerate_allpages(
+    session: requests.Session,
+    *,
+    on_batch=None,
+    resume=None,
+) -> tuple[list[str], dict[str, str | None], dict[str, int | None]]:
+    """Enumerate all ns=0 pages with touched+pageid via generator=allpages."""
+    pages = list((resume or {}).get("pages", []))
+    touched = dict((resume or {}).get("touched", {}))
+    pageids = dict((resume or {}).get("pageids", {}))
+    cont = (resume or {}).get("continue")
+    seen = set(pages)
+
+    params = {
+        "action": "query",
+        "format": "json",
+        "formatversion": "2",
+        "generator": "allpages",
+        "gapnamespace": "0",
+        "gaplimit": "500",
+        "gapfilterredir": "nonredirects",
+        "prop": "info",
+        "maxlag": 5,
+    }
+    if cont:
+        params.update(cont)
+
+    while True:
+        data = api_call_with_retry(session, params)
+        batch = data.get("query", {}).get("pages", [])
+        if isinstance(batch, dict):
+            batch = list(batch.values())
+        for page_info in batch:
+            title = page_info.get("title", "")
+            if not title or title in seen:
+                continue
+            if "missing" in page_info:
+                touched[title] = None
+                seen.add(title)
+                continue
+            seen.add(title)
+            pages.append(title)
+            pageids[title] = page_info.get("pageid")
+            touched[title] = page_info.get("touched")
+        cont = data.get("continue")
+        if on_batch is not None:
+            on_batch({"pages": pages, "touched": touched, "pageids": pageids, "continue": cont})
+        if cont:
+            params = {
+                "action": "query",
+                "format": "json",
+                "formatversion": "2",
+                "generator": "allpages",
+                "gapnamespace": "0",
+                "gaplimit": "500",
+                "gapfilterredir": "nonredirects",
+                "prop": "info",
+                "maxlag": 5,
+                **cont,
+            }
+            time.sleep(BASE_DELAY)
+        else:
+            break
+    return pages, touched, pageids
+
+
 def enumerate_category_pages_recursive(
-    session: requests.Session, root_category: str, max_depth: int
+    session: requests.Session,
+    root_category: str,
+    max_depth: int,
+    *,
+    on_progress=None,
+    resume=None,
 ) -> list[str]:
-    pages = []
-    seen_cats = set()
-    seen_pages = set()
-    frontier = [root_category]
-    depth = 0
-    while frontier:
+    if resume:
+        pages = list(resume.get("pages", []))
+        seen_cats = set(resume.get("seen_cats", []))
+        seen_pages = set(pages)
+        frontier = list(resume.get("frontier", [root_category]))
+        next_frontier = list(resume.get("next_frontier", []))
+        depth = int(resume.get("depth", 0))
+    else:
+        pages = []
+        seen_cats = set()
+        seen_pages = set()
+        frontier = [root_category]
         next_frontier = []
+        depth = 0
+    resuming = bool(resume)
+
+    while frontier:
+        if not resuming:
+            next_frontier = []
+        resuming = False
         for cat in frontier:
             if cat in seen_cats:
                 continue
@@ -240,9 +396,21 @@ def enumerate_category_pages_recursive(
                     time.sleep(BASE_DELAY)
                 else:
                     break
-            time.sleep(BASE_DELAY)
+            if on_progress is not None:
+                on_progress(
+                    {
+                        "root": root_category,
+                        "max_depth": max_depth,
+                        "pages": list(pages),
+                        "seen_cats": sorted(seen_cats),
+                        "frontier": list(frontier),
+                        "next_frontier": list(next_frontier),
+                        "depth": depth,
+                    }
+                )
         frontier = next_frontier
         depth += 1
+        next_frontier = []
     return pages
 
 
@@ -299,10 +467,15 @@ def _quarantine_blocked_titles(
     return blocked
 
 
-def fetch_timestamps(session: requests.Session, titles: list[str]) -> dict[str, str]:
+def fetch_timestamps(
+    session: requests.Session, titles: list[str], *, on_batch=None
+) -> dict[str, str]:
     touched = {}
-    for i in range(0, len(titles), 50):
-        batch = titles[i : i + 50]
+    batches = [titles[i : i + 50] for i in range(0, len(titles), 50)]
+    idx = 0
+    while idx < len(batches):
+        batch = batches[idx]
+        idx += 1
         params = {
             "action": "query",
             "format": "json",
@@ -319,54 +492,110 @@ def fetch_timestamps(session: requests.Session, titles: list[str]) -> dict[str, 
             for title in blocked:
                 touched[title] = _BLOCKED_MARKER
             clean = [t for t in batch if t not in blocked]
-            data = (
-                api_call_with_retry(session, {**params, "titles": "|".join(clean)})
-                if clean
-                else {"query": {"pages": {}}}
-            )
+            if not clean:
+                data = {"query": {"pages": {}}}
+            else:
+                try:
+                    data = _request_with_underscore_fallback(
+                        session, clean, {**params, "titles": "|".join(clean)}
+                    )
+                except Exception as e2:
+                    if not _is_waf_block(e2):
+                        raise
+                    # Batch-level WAF (URL too long / combined pattern) with no
+                    # single bad title: split and retry halves.
+                    if len(clean) <= 1:
+                        for title in clean:
+                            touched[title] = _BLOCKED_MARKER
+                        data = {"query": {"pages": {}}}
+                    else:
+                        mid = len(clean) // 2
+                        batches[idx:idx] = [clean[:mid], clean[mid:]]
+                        continue
         for page_info in data.get("query", {}).get("pages", {}).values():
             if "missing" in page_info or page_info.get("pageid", 0) <= 0:
                 touched[page_info.get("title", "")] = None
             elif "touched" in page_info:
                 touched[page_info["title"]] = page_info["touched"]
-        if i + 50 < len(titles):
-            time.sleep(BASE_DELAY)
+        if on_batch is not None:
+            on_batch(touched)
     return touched
 
 
 def fetch_page_content_batch(
-    session: requests.Session, titles: list[str]
+    session: requests.Session, titles: list[str], *, pageid_by_title: dict[str, int] | None = None
 ) -> dict[str, tuple[str, bool]]:
     results = {}
-    for batch_start in range(0, len(titles), BATCH_SIZE):
-        batch = titles[batch_start : batch_start + BATCH_SIZE]
-        params = {
-            "action": "query",
-            "format": "json",
-            "titles": "|".join(batch),
-            "prop": "revisions",
-            "rvprop": "content",
-            "rvslots": "main",
-            "maxlag": 5,
-            "redirects": "",
-        }
-        try:
-            data = _request_with_underscore_fallback(session, batch, params)
-        except Exception as e:
-            if not _is_waf_block(e):
-                raise
-            blocked = _quarantine_blocked_titles(session, batch, params)
-            clean = [t for t in batch if t not in blocked]
-            data = (
-                api_call_with_retry(session, {**params, "titles": "|".join(clean)})
-                if clean
-                else {"query": {"pages": {}}}
-            )
-            for title in blocked:
-                # Signal the caller with a sentinel content the missing-branch
-                # below cannot confuse with a real deletion ("" + True deletes
-                # the file). main() maps this back to "keep cached copy".
-                results[title] = (_BLOCKED_MARKER, False)
+    batches = [titles[i : i + BATCH_SIZE] for i in range(0, len(titles), BATCH_SIZE)]
+    idx = 0
+    while idx < len(batches):
+        batch = batches[idx]
+        idx += 1
+        ids = None
+        if pageid_by_title:
+            maybe = [pageid_by_title.get(t) for t in batch]
+            if all(pid is not None for pid in maybe):
+                ids = [int(pid) for pid in maybe]
+
+        if ids is not None:
+            params = {
+                "action": "query",
+                "format": "json",
+                "pageids": "|".join(str(pid) for pid in ids),
+                "prop": "revisions",
+                "rvprop": "content",
+                "rvslots": "main",
+                "maxlag": 5,
+                "redirects": "",
+            }
+            try:
+                data = api_call_with_retry(session, params)
+            except Exception:
+                ids = None  # fall back to title-based fetch
+
+        if ids is None:
+            params = {
+                "action": "query",
+                "format": "json",
+                "titles": "|".join(batch),
+                "prop": "revisions",
+                "rvprop": "content",
+                "rvslots": "main",
+                "maxlag": 5,
+                "redirects": "",
+            }
+            try:
+                data = _request_with_underscore_fallback(session, batch, params)
+            except Exception as e:
+                if not _is_waf_block(e):
+                    raise
+                blocked = _quarantine_blocked_titles(session, batch, params)
+                for title in blocked:
+                    # Signal the caller with a sentinel content the missing-branch
+                    # below cannot confuse with a real deletion ("" + True deletes
+                    # the file). main() maps this back to "keep cached copy".
+                    results[title] = (_BLOCKED_MARKER, False)
+                clean = [t for t in batch if t not in blocked]
+                if not clean:
+                    data = {"query": {"pages": {}}}
+                else:
+                    try:
+                        data = _request_with_underscore_fallback(
+                            session, clean, {**params, "titles": "|".join(clean)}
+                        )
+                    except Exception as e2:
+                        if not _is_waf_block(e2):
+                            raise
+                        # Batch-level WAF (URL too long / combined pattern) with no
+                        # single bad title: split and retry halves.
+                        if len(clean) <= 1:
+                            for title in clean:
+                                results[title] = (_BLOCKED_MARKER, False)
+                            data = {"query": {"pages": {}}}
+                        else:
+                            mid = len(clean) // 2
+                            batches[idx:idx] = [clean[:mid], clean[mid:]]
+                            continue
         pages = data.get("query", {}).get("pages", {})
         for page_info in pages.values():
             pageid = page_info.get("pageid", 0)
@@ -383,7 +612,7 @@ def fetch_page_content_batch(
                 results[title] = (content, False)
             else:
                 results[title] = ("", True)
-        if batch_start + BATCH_SIZE < len(titles):
+        if idx < len(batches):
             time.sleep(BASE_DELAY)
     return results
 
@@ -442,72 +671,196 @@ def _ts() -> str:
     return datetime.now(UTC).strftime("%H:%M:%S")
 
 
-def main() -> int:
+def main(*, full: bool = False, allpages: bool = True, enumerate_only: bool = False) -> int:
     WIKI_DIR.mkdir(parents=True, exist_ok=True)
 
     for f in WIKI_DIR.glob("*.tmp"):
         with contextlib.suppress(Exception):
             f.unlink()
 
+    checkpoint = load_checkpoint(full=full)
+    if full:
+        clear_checkpoint()
+
     print(f"[{_ts()}] Connecting to {WIKI_HOST}...")
     session = make_session()
 
-    all_titles = []
-    if TARGET_CATEGORIES:
-        print(f"[{_ts()}] Targeting categories: {', '.join(TARGET_CATEGORIES)}")
-        for cat_name in TARGET_CATEGORIES:
-            try:
-                pages = enumerate_category_pages(session, cat_name)
-                all_titles.extend(pages)
-                print(f"[{_ts()}]   Category '{cat_name}': {len(pages)} pages")
-                time.sleep(BASE_DELAY)
-            except Exception as e:
-                print(f"[{_ts()}]   Category '{cat_name}' failed: {e}")
-                return 1
-        for root, max_depth in RECURSIVE_CATEGORIES.items():
-            try:
-                pages = enumerate_category_pages_recursive(session, root, max_depth)
-                all_titles.extend(pages)
-                print(
-                    f"[{_ts()}]   Recursive category '{root}' (depth {max_depth}): {len(pages)} pages"
-                )
-                time.sleep(BASE_DELAY)
-            except Exception as e:
-                print(f"[{_ts()}]   Recursive category '{root}' failed: {e}")
-                return 1
-    else:
-        print(f"[{_ts()}] No category filter set. Fetching all wiki pages...")
-        params = {
-            "action": "query",
-            "format": "json",
-            "list": "allpages",
-            "apnamespace": 0,
-            "aplimit": "max",
-            "maxlag": 5,
-        }
-        while True:
-            try:
-                data = api_call_with_retry(session, params)
-                for page in data.get("query", {}).get("allpages", []):
-                    all_titles.append(page["title"])
-                if "continue" in data:
-                    params.update(data["continue"])
-                    time.sleep(BASE_DELAY)
-                else:
-                    break
-            except Exception as e:
-                print(f"[{_ts()}]   Allpages failed: {e}")
-                return 1
+    unique_titles: list[str] = []
+    touched_map: dict[str, str | None] = {}
+    pageid_map: dict[str, int | None] = {}
+    have_complete_timestamps = False
 
-    if WIKI_TITLE_EXTRAS:
-        all_titles.extend(WIKI_TITLE_EXTRAS)
-        print(
-            f"[{_ts()}] Explicit titles ({len(WIKI_TITLE_EXTRAS)}): {', '.join(WIKI_TITLE_EXTRAS)}"
+    checkpoint_titles = (
+        list(checkpoint["titles"]) if checkpoint and checkpoint.get("titles") else []
+    )
+    checkpoint_allpages = (checkpoint or {}).get("allpages") or {}
+
+    if allpages:
+        is_complete_allpages = (
+            bool(checkpoint_titles)
+            and bool(checkpoint.get("pageids"))
+            and not checkpoint_allpages.get("continue")
         )
+        if is_complete_allpages:
+            unique_titles = checkpoint_titles
+            touched_map = restore_touched_map(checkpoint)
+            pageid_map = dict(checkpoint.get("pageids") or {})
+            have_complete_timestamps = bool(touched_map)
+            created = checkpoint.get("created_at", "?")
+            print(
+                f"[{_ts()}] Resuming from checkpoint ({created}): "
+                f"{len(unique_titles)} titles cached. Use --full to ignore."
+            )
+        else:
+            if checkpoint_allpages.get("pages"):
+                print(
+                    f"[{_ts()}] Resuming allpages enumeration "
+                    f"({len(checkpoint_allpages.get('pages', []))} pages so far)..."
+                )
+            else:
+                print(f"[{_ts()}] Enumerating all ns=0 pages via allpages...")
 
-    unique_titles = list(dict.fromkeys(all_titles))
-    total_count = len(unique_titles)
-    print(f"[{_ts()}] Queue verified. Found {total_count} unique items to evaluate.")
+            def _on_allpages_batch(state):
+                save_checkpoint(allpages_state=state)
+
+            titles, touched_map, pageid_map = enumerate_allpages(
+                session, on_batch=_on_allpages_batch, resume=checkpoint_allpages or None
+            )
+            unique_titles = list(dict.fromkeys(titles))
+            have_complete_timestamps = True
+            print(f"[{_ts()}] Allpages enumeration: {len(unique_titles)} ns=0 pages.")
+            save_checkpoint(titles=unique_titles, touched=touched_map, pageids=pageid_map)
+    else:
+        if checkpoint_titles:
+            unique_titles = checkpoint_titles
+            created = checkpoint.get("created_at", "?")
+            print(
+                f"[{_ts()}] Resuming from checkpoint ({created}): "
+                f"{len(unique_titles)} titles cached. Use --full to ignore."
+            )
+        else:
+            enum = (checkpoint or {}).get("enum") or {}
+            all_titles = list(enum.get("all_titles", []))
+            done_flat = set(enum.get("done_flat", []))
+            done_recursive = set(enum.get("done_recursive", []))
+            recursive_partial = enum.get("recursive_partial")
+
+            def _save_enum(*, recursive_partial=None):
+                save_checkpoint(
+                    enum_state={
+                        "all_titles": all_titles,
+                        "done_flat": sorted(done_flat),
+                        "done_recursive": sorted(done_recursive),
+                        "recursive_partial": recursive_partial,
+                    }
+                )
+
+            resuming_enum = bool(all_titles or done_flat or done_recursive or recursive_partial)
+            if resuming_enum:
+                print(
+                    f"[{_ts()}] Resuming enumeration ({checkpoint.get('created_at', '?')}): "
+                    f"{len(done_flat)} flat cats, {len(done_recursive)} recursive cats done, "
+                    f"{len(all_titles)} titles so far. Use --full to ignore."
+                )
+
+            if TARGET_CATEGORIES:
+                print(f"[{_ts()}] Targeting categories: {', '.join(TARGET_CATEGORIES)}")
+                for cat_name in TARGET_CATEGORIES:
+                    if cat_name in done_flat:
+                        continue
+                    try:
+                        pages = enumerate_category_pages(session, cat_name)
+                        all_titles.extend(pages)
+                        done_flat.add(cat_name)
+                        print(f"[{_ts()}]   Category '{cat_name}': {len(pages)} pages")
+                        _save_enum()
+                        time.sleep(BASE_DELAY)
+                    except Exception as e:
+                        print(f"[{_ts()}]   Category '{cat_name}' failed: {e}")
+                        return 1
+                for root, max_depth in RECURSIVE_CATEGORIES.items():
+                    if root in done_recursive:
+                        continue
+                    try:
+                        resume_state = None
+                        if recursive_partial and recursive_partial.get("root") == root:
+                            resume_state = recursive_partial
+                            print(
+                                f"[{_ts()}]   Resuming recursive category '{root}' "
+                                f"({len(resume_state.get('pages', []))} pages so far)..."
+                            )
+                        progress = {"n": 0, "t": time.monotonic()}
+
+                        def _on_progress(state, _root=root, _progress=progress):
+                            _save_enum(recursive_partial=state)
+                            _progress["n"] += 1
+                            now = time.monotonic()
+                            if now - _progress["t"] >= 30:
+                                print(
+                                    f"[{_ts()}]   ... {_root}: {len(state['pages'])} pages, "
+                                    f"{len(state['seen_cats'])} cats visited"
+                                )
+                                _progress["t"] = now
+
+                        pages = enumerate_category_pages_recursive(
+                            session,
+                            root,
+                            max_depth,
+                            on_progress=_on_progress,
+                            resume=resume_state,
+                        )
+                        all_titles.extend(pages)
+                        done_recursive.add(root)
+                        recursive_partial = None
+                        _save_enum()
+                        print(
+                            f"[{_ts()}]   Recursive category '{root}' (depth {max_depth}): {len(pages)} pages"
+                        )
+                        time.sleep(BASE_DELAY)
+                    except Exception as e:
+                        print(f"[{_ts()}]   Recursive category '{root}' failed: {e}")
+                        return 1
+            else:
+                print(f"[{_ts()}] No category filter set. Fetching all wiki pages...")
+                params = {
+                    "action": "query",
+                    "format": "json",
+                    "list": "allpages",
+                    "apnamespace": 0,
+                    "aplimit": "max",
+                    "maxlag": 5,
+                }
+                while True:
+                    try:
+                        data = api_call_with_retry(session, params)
+                        for page in data.get("query", {}).get("allpages", []):
+                            all_titles.append(page["title"])
+                        if "continue" in data:
+                            params.update(data["continue"])
+                            time.sleep(BASE_DELAY)
+                            _save_enum()
+                        else:
+                            break
+                    except Exception as e:
+                        print(f"[{_ts()}]   Allpages failed: {e}")
+                        return 1
+
+            if WIKI_TITLE_EXTRAS:
+                all_titles.extend(WIKI_TITLE_EXTRAS)
+                print(
+                    f"[{_ts()}] Explicit titles ({len(WIKI_TITLE_EXTRAS)}): {', '.join(WIKI_TITLE_EXTRAS)}"
+                )
+
+            unique_titles = list(dict.fromkeys(all_titles))
+            total_count = len(unique_titles)
+            print(f"[{_ts()}] Queue verified. Found {total_count} unique items to evaluate.")
+            save_checkpoint(titles=unique_titles, touched={})
+
+    if enumerate_only:
+        print(f"[{_ts()}] Enumerate-only: {len(unique_titles)} titles.")
+        if pageid_map:
+            print(f"[{_ts()}] Enumerate-only: {len(pageid_map)} pageids captured.")
+        return 0
 
     meta = load_metadata()
     pages_meta = meta.setdefault("pages", {})
@@ -519,8 +872,30 @@ def main() -> int:
         else:
             title_to_filename[title] = get_stable_filename(title)
 
-    print(f"[{_ts()}] Fetching page timestamps for freshness check...")
-    touched_map = fetch_timestamps(session, unique_titles)
+    if not have_complete_timestamps:
+        print(f"[{_ts()}] Fetching page timestamps for freshness check...")
+        cached_touched = restore_touched_map(checkpoint) if checkpoint else {}
+        cached_touched = {t: v for t, v in cached_touched.items() if t in set(unique_titles)}
+        remaining = [t for t in unique_titles if t not in cached_touched]
+
+        if remaining:
+            if cached_touched:
+                print(
+                    f"[{_ts()}]   Resuming timestamps: {len(cached_touched)} cached, "
+                    f"{len(remaining)} remaining."
+                )
+
+            def _on_batch(partial: dict[str, str | None]) -> None:
+                merged = {**cached_touched, **partial}
+                save_checkpoint(titles=unique_titles, touched=merged, pageids=pageid_map)
+
+            fetched = fetch_timestamps(session, remaining, on_batch=_on_batch)
+            cached_touched.update(fetched)
+            save_checkpoint(titles=unique_titles, touched=cached_touched, pageids=pageid_map)
+        elif cached_touched:
+            print(f"[{_ts()}]   All {len(cached_touched)} timestamps loaded from checkpoint.")
+
+        touched_map = cached_touched
 
     if len(touched_map) != len(unique_titles):
         missing_titles = set(unique_titles) - set(touched_map.keys())
@@ -549,9 +924,18 @@ def main() -> int:
         file_exists = file_path.exists() and file_path.stat().st_size > 0
 
         if file_exists and stored_touched == current_touched:
+            if (
+                pageid_map.get(title) is not None
+                and title in pages_meta
+                and "pageid" not in pages_meta[title]
+            ):
+                pages_meta[title]["pageid"] = pageid_map[title]
             skipped_count += 1
         elif file_exists and title not in pages_meta:
-            pages_meta[title] = {"touched": current_touched, "filename": filename}
+            entry = {"touched": current_touched, "filename": filename}
+            if pageid_map.get(title) is not None:
+                entry["pageid"] = pageid_map[title]
+            pages_meta[title] = entry
             skipped_count += 1
         else:
             to_download.append(title)
@@ -574,7 +958,7 @@ def main() -> int:
         print(f"[{_ts()}]   Batch {batch_num}/{total_batches} ({len(batch)} pages)...")
 
         try:
-            results = fetch_page_content_batch(session, batch)
+            results = fetch_page_content_batch(session, batch, pageid_by_title=pageid_map or None)
         except Exception as e:
             print(f"[{_ts()}]   Batch fetch failed: {e}")
             print(f"[{_ts()}] Aborting sync.")
@@ -602,7 +986,10 @@ def main() -> int:
                         print(f"[{_ts()}]   Removed missing page file: {filename}")
                     except Exception as e:
                         print(f"[{_ts()}]   Failed to remove missing page file: {e}")
-                pages_meta[title] = {"touched": current_touched, "filename": filename}
+                entry = {"touched": current_touched, "filename": filename}
+                if pageid_map.get(title) is not None:
+                    entry["pageid"] = pageid_map[title]
+                pages_meta[title] = entry
                 continue
 
             if not file_exists:
@@ -611,11 +998,15 @@ def main() -> int:
                 updated_count += 1
 
             if write_page_content(title, content, filename):
-                pages_meta[title] = {"touched": current_touched, "filename": filename}
+                entry = {"touched": current_touched, "filename": filename}
+                if pageid_map.get(title) is not None:
+                    entry["pageid"] = pageid_map[title]
+                pages_meta[title] = entry
             else:
                 print(f"[{_ts()}]   Failed to save {title}, aborting")
                 return 1
 
+        save_metadata(meta)
         time.sleep(BASE_DELAY)
 
     current_title_set = set(unique_titles)
@@ -625,6 +1016,7 @@ def main() -> int:
     meta["pages"] = {k: v for k, v in pages_meta.items() if k in current_title_set}
     save_metadata(meta)
 
+    clear_checkpoint()
     print(
         f"[{_ts()}] Complete. {new_count} new, {updated_count} updated, {skipped_count} skipped, {blocked_count} WAF-quarantined (cached). Saved to '{WIKI_DIR}'."
     )
