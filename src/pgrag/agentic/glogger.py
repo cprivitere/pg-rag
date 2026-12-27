@@ -468,7 +468,8 @@ def _ensure_mirrored(
     of silently keeping the stale key shape. Returns True when the table was
     dropped/recreated (caller must re-copy full rows, not an incremental tail)."""
     rebuilt = False
-    if _table_exists(conn, table):
+    existed = _table_exists(conn, table)
+    if existed:
         have = _columns(conn, table)
         if have != list(cols):
             conn.execute(f'DROP TABLE "{table}"')
@@ -479,6 +480,8 @@ def _ensure_mirrored(
             if have_pk != list(pk):
                 conn.execute(f'DROP TABLE "{table}"')
                 rebuilt = True
+    else:
+        rebuilt = True
     if pk is None:
         _ensure_table(conn, table, cols)
     else:
