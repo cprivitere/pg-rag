@@ -642,8 +642,14 @@ def _ingest_documents(conn: sqlite3.Connection, db: GameDatabase) -> int:
     from pgrag.config import DOCUMENTS_VERSION
     from pgrag.documents.builder import build_documents
 
+    print("  generating documents...")
     documents = build_documents(db)
+    print(f"  inserting {len(documents):,} documents...")
     cur = conn.cursor()
+    # Bulk load: bypass per-row FTS triggers, then rebuild FTS once.
+    cur.execute("DROP TRIGGER IF EXISTS documents_ai")
+    cur.execute("DROP TRIGGER IF EXISTS documents_ad")
+    cur.execute("DELETE FROM documents_fts")
     cur.execute("DELETE FROM documents")
     rows = []
     for doc in documents:
@@ -666,6 +672,20 @@ def _ingest_documents(conn: sqlite3.Connection, db: GameDatabase) -> int:
         "(id, type, text, source, tbl, name, keywords, documents_version, parent_id) "
         "VALUES (?,?,?,?,?,?,?,?,?)",
         rows,
+    )
+    print("  rebuilding documents FTS...")
+    cur.execute("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')")
+    cur.executescript(
+        """
+        CREATE TRIGGER IF NOT EXISTS documents_ai AFTER INSERT ON documents BEGIN
+            INSERT INTO documents_fts(rowid, text, name, keywords)
+            VALUES (new.rowid, new.text, new.name, new.keywords);
+        END;
+        CREATE TRIGGER IF NOT EXISTS documents_ad AFTER DELETE ON documents BEGIN
+            INSERT INTO documents_fts(documents_fts, rowid, text, name, keywords)
+            VALUES ('delete', old.rowid, old.text, old.name, old.keywords);
+        END;
+        """
     )
     conn.commit()
     return len(rows)
@@ -698,6 +718,7 @@ def build_store(
     conn = sqlite3.connect(db_file)
     try:
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
         conn.executescript(_SCHEMA)
         conn.executescript(_DOCUMENTS_FTS_SCHEMA)
         cols = [r[1] for r in conn.execute("PRAGMA table_info(documents)").fetchall()]
@@ -712,24 +733,30 @@ def build_store(
             db.wiki = {}
             db.wiki_mtimes = {}
         load_database(db, cdn_dir)
+        print("Ingesting CDN tables...")
         counts = _ingest_cdn(conn, cdn_dir, db.tables)
 
         if wiki_dir.exists():
+            print("Ingesting wiki pages...")
             counts["wiki_pages"] = _load_wiki_pages(conn, db)
         else:
             counts["wiki_pages"] = 0
 
         if session_dir.exists():
+            print("Ingesting session/chat logs...")
             counts.update(ingest_session(conn, session_dir))
         else:
             print(f"Session dir not found at {session_dir}; skipping chat tables.")
             counts["chat_events"] = 0
 
+        print("Ingesting glogger data...")
         counts.update(ingest_glogger(conn, glogger_db))
         glogger_indexes(conn)
 
+        print("Building entity names index...")
         _entity_names(conn)
         counts["entity_names"] = conn.execute("SELECT count(*) FROM entity_names").fetchone()[0]
+        print("Building documents corpus...")
         counts["documents"] = _ingest_documents(conn, db)
         conn.commit()
     finally:
