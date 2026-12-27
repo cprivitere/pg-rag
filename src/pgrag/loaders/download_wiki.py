@@ -286,6 +286,7 @@ def enumerate_allpages(
     pageids = dict((resume or {}).get("pageids", {}))
     cont = (resume or {}).get("continue")
     seen = set(pages)
+    seen.update(t for t, v in touched.items() if v is None)
 
     params = {
         "action": "query",
@@ -511,6 +512,8 @@ def fetch_timestamps(
                     else:
                         mid = len(clean) // 2
                         batches[idx:idx] = [clean[:mid], clean[mid:]]
+                        if on_batch is not None:
+                            on_batch(touched)
                         continue
         for page_info in data.get("query", {}).get("pages", {}).values():
             if "missing" in page_info or page_info.get("pageid", 0) <= 0:
@@ -550,8 +553,9 @@ def fetch_page_content_batch(
             }
             try:
                 data = api_call_with_retry(session, params)
-            except Exception:
-                ids = None  # fall back to title-based fetch
+            except Exception as e:
+                print(f"[{_ts()}]   Pageid fetch failed, falling back to titles: {e}")
+                ids = None
 
         if ids is None:
             params = {
@@ -698,7 +702,7 @@ def main(*, full: bool = False, allpages: bool = True, enumerate_only: bool = Fa
     if allpages:
         is_complete_allpages = (
             bool(checkpoint_titles)
-            and bool(checkpoint.get("pageids"))
+            and "pageids" in (checkpoint or {})
             and not checkpoint_allpages.get("continue")
         )
         if is_complete_allpages:
