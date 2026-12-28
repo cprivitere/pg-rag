@@ -436,15 +436,23 @@ def test_todo_checked_box_is_rejected(tmp_path, monkeypatch, capsys):
     assert "checked box" in out
 
 
-def test_todo_completed_marker_is_rejected(tmp_path, monkeypatch, capsys):
-    """A DONE/CLEAR completed-entry marker is narration, not an open backlog."""
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- **DONE 2026-10-15 — shipped thing**",
+        "- Topic: CLEAR as of 2026-10-15.",
+        "- COMPLETED: shipped thing",
+        "- Flaky golden queue: DONE as of 2026-10-15.",
+    ],
+)
+def test_todo_completed_marker_is_rejected(tmp_path, monkeypatch, capsys, line):
+    """A DONE/CLEAR/COMPLETED entry marker is narration, not an open backlog —
+    including the repo's historical `- Topic: CLEAR as of ...` bullet shape,
+    not only a marker at the start of the line."""
     monkeypatch.setattr(
         cd,
         "ROOT",
-        _clean_tree(
-            tmp_path,
-            **{"TODO.md": "# Backlog\n\n- **DONE 2026-10-15 — shipped thing**\n"},
-        ),
+        _clean_tree(tmp_path, **{"TODO.md": f"# Backlog\n\n{line}\n"}),
     )
     assert cd.main() == 1
     out = capsys.readouterr().out
@@ -453,7 +461,8 @@ def test_todo_completed_marker_is_rejected(tmp_path, monkeypatch, capsys):
 
 
 def test_todo_open_only_backlog_passes(tmp_path, monkeypatch, capsys):
-    """A valid open-only backlog passes the TODO gate."""
+    """A valid open-only backlog passes the TODO gate — including an open
+    entry that legitimately quotes DONE/CLEAR/COMPLETED words."""
     monkeypatch.setattr(
         cd,
         "ROOT",
@@ -463,7 +472,8 @@ def test_todo_open_only_backlog_passes(tmp_path, monkeypatch, capsys):
                 "TODO.md": (
                     "# Backlog\n\n"
                     "Open-only backlog. Delete when done.\n\n"
-                    "- [ ] **Thing** — do it. **Effort:** S **Impact:** high — Suspects: `x.py`\n"
+                    "- [ ] **Thing** — do it; reject DONE/CLEAR/COMPLETED markers. "
+                    "**Effort:** S **Impact:** high — Suspects: `x.py`\n"
                 )
             },
         ),

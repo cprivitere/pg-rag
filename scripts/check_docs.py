@@ -553,6 +553,10 @@ def main() -> int:
     # --- 11. TODO.md is open-only backlog -----------------------------------
     # Closed work lives in git history. The backlog is `- [ ]` lines only; a
     # checked box or a completed-entry marker means a done item leaked back in.
+    # A completed marker counts anywhere on a non-open bullet (the repo's old
+    # `- Topic: CLEAR as of ...` shape), while open `- [ ]` entries stay exempt
+    # so an open item may legitimately quote those words. Headings and prose
+    # lines are not scanned.
     todo_path = ROOT / "TODO.md"
     if not todo_path.exists():
         _drift("TODO.md missing", "TODO.md")
@@ -561,7 +565,11 @@ def main() -> int:
         for i, line in enumerate(todo_path.read_text(encoding="utf-8").splitlines(), 1):
             if re.match(r"^\s*[-*+]\s+\[[xX]\]", line):
                 bad.append(f"{i}: checked box")
-            elif re.match(r"^\s*[-*+]\s+(?:\*\*)?(?:DONE|CLEAR|COMPLETED)\b", line, re.IGNORECASE):
+            elif (
+                re.match(r"^\s*[-*+]\s+", line)
+                and not re.match(r"^\s*[-*+]\s+\[ \]", line)
+                and re.search(r"\b(?:DONE|CLEAR|COMPLETED)\b", line, re.IGNORECASE)
+            ):
                 bad.append(f"{i}: completed marker")
         if bad:
             _drift("TODO.md is not open-only", "; ".join(bad[:8]))
