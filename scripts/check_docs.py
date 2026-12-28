@@ -512,7 +512,7 @@ def main() -> int:
         if listed is None:
             _drift("AGENTS.md does not list the task set", "the `[tasks]` set is exactly: … line")
         else:
-            quoted = set(re.findall(r"`([a-z][a-z0-9-]*)`", listed.group(1)))
+            quoted = set(re.findall(r"`([a-z][a-z0-9:-]*)`", listed.group(1)))
             if quoted != task_names:
                 _drift(
                     "AGENTS.md task list drifted",

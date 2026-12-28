@@ -482,3 +482,21 @@ def test_todo_open_only_backlog_passes(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "TODO.md is open-only backlog" in out
     assert "0 drift" in out
+
+
+def test_task_list_accepts_colon_namespaced_tasks(tmp_path, monkeypatch, capsys):
+    """`lint:fast`-style task names (colon namespace) must be recognized."""
+    root = _clean_tree(tmp_path)
+    (root / "mise.toml").write_text(
+        '[env]\nLLM_MODEL = "org/Model:Q4_K_M"\nLLM_FLAGS = "-ngl 999"\n'
+        '\n[tasks.demo]\nrun = "true"\n\n[tasks."lint:fast"]\nrun = "true"\n',
+        encoding="utf-8",
+    )
+    (root / "AGENTS.md").write_text(
+        "DOCUMENTS_VERSION\n0 collected / 0 deselected / 0 default\n"
+        "The `mise.toml` `[tasks]` set is exactly: `demo`, `lint:fast`.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cd, "ROOT", root)
+    assert cd.main() == 0
+    assert "lists all 2 tasks" in capsys.readouterr().out

@@ -174,9 +174,13 @@ Python ≥3.15, managed with `uv`. `mise tasks` lists everything. The
 `sync-wiki`, `sql-store`, `sync-glogger`, `pull-glogger`, `pull-session`,
 `pull-all`, `stall-price`, `chat`, `agentic-tune`, `golden`,
 `golden-short`, `golden-one`, `golden-type`, `golden-flaky`,
-`golden-flaky-list`, `debug-llm`, `chatui`, `llm-start`, `llm-stop`,
-`chatui-start`, `chatui-stop`, `start`, `stop`, `status`, `drift`,
-`compliance`, `logs`, `tail-llm`, `lint`, `format`, `lint-all`. Service
+`golden-flaky-list`, `debug-llm`, `llm-start`, `llm-stop`,
+`chatui`, `chatui-start`, `chatui-stop`, `start`, `stop`, `status`,
+`drift`, `compliance`, `logs`, `tail-llm`, `lint:ruff`,
+`lint:ruff-format`, `lint:yaml`, `lint:shell`, `lint:markdown`,
+`lint:markdown-push`, `lint:drift`, `lint:exec-bit`, `lint:parity`,
+`lint:parity-push`, `lint:commit`, `lint:fast`, `lint`, `lint:full`,
+`format`, `lint-all`. Service
 tasks (`llm-start`, `llm-stop`, `chatui-start`, `chatui-stop`) run
 `scripts/services.py`; the `.mise/tasks/` directory is gone.
 
@@ -197,9 +201,11 @@ mise golden-short                   # the 8-case fast tier (alias gds)
 mise golden-one fireball-ability    # rerun named golden case(s) fast (alias go; comma-separate ids)
 mise golden-flaky / golden-flaky-list # focus on historically-troublesome cases / audit stats
 mise chatui                         # Gradio chat in foreground (debug; same app as chatui-start, opens a browser tab; refreshes the store first; needs only LLM up)
-mise lint                           # ruff check src scripts tests (alias li) — run after editing code; CI also gates `ruff format --check`, so run `mise format` too
+mise lint:fast                      # commit/seconds gate (parallel slices; `mise lint:ruff` alias `li` for ruff only)
+mise lint                           # pre-push gate: lint:fast + changed-markdown --push + parity --push
+mise lint:full                      # stage A: lint + test (compliance then pytest)
 mise format                         # ruff format + safe autofix (alias fo)
-mise lint-all                       # all local linters: ruff, format-check, yaml, shell, markdown
+mise lint-all                       # all local linters: ruff, format-check, yaml, shell, markdown (full tree)
 uv run pytest                       # offline test suite
 mise drift                          # check docs/skills against the repo (alias dc)
 mise compliance                     # TOS/CoC hard-line scan (alias comp) — also step 1 of mise test
@@ -392,9 +398,9 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **600 collected / 85 deselected / 515 default** (asserted by `mise drift`
+  **681 collected / 85 deselected / 596 default** (asserted by `mise drift`
   against a real collection) — the 85 being 16 data-heavy tests + the 69
-  parametrized golden cases, so the default offline run leaves **515** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **596** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over
@@ -437,25 +443,33 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 - **Lint gate** (`tests/test_lint.py`, layer L8 in `docs/TEST_CONTRACTS.md`):
   `ruff check src scripts tests` must be clean (ruff is a mise tool; CI runs
   `uvx ruff`) — a failing check fails
-  `uv run pytest`. CI `checks` additionally gates `ruff format --check`, which
-  `mise lint` does not run — run `mise lint` after editing code, then `mise format`
-  (write) to satisfy the format gate. Rules
-  live solely in `ruff.toml`; the per-file-ignores there (scripts: unused
-  unpack/vars; tests: unused unpack) are deliberate. New rule
-  ⇒ fix all findings in the same commit.
+  `uv run pytest`. CI `checks` also gates `ruff format --check`. The
+  lint slices are `mise run lint:fast` (commit/seconds, parallel), `mise lint`
+  (pre-push: fast + changed-markdown `--push` + parity `--push`), and
+  `mise run lint:full` (stage A: `lint` + `mise test`). Run `mise run lint:fast`
+  (or `mise lint:ruff` / alias `li`) after editing code, then `mise format`
+  to satisfy format. Rules live solely in `ruff.toml`; the per-file-ignores
+  there (scripts: unused unpack/vars; tests: unused unpack) are deliberate.
+  New rule ⇒ fix all findings in the same commit.
 
 ## Linting
 
 Before committing, lint every file type you changed and fix what the linter
-reports — catch it locally before CI does. Run `mise lint-all` to
-check everything at once.
+reports — catch it locally before CI does. `mise run lint:fast` is the
+commit/seconds gate (parallel: ruff check + format check, yamllint,
+shellcheck `.githooks/*`, changed-markdown over staged+unstaged+unpushed,
+`mise drift`, exec-bit, parity, commit-msg self-test). `mise lint` is the
+pre-push gate (`lint:fast` + changed-markdown `--push` + parity `--push`,
+fail-closed on worktree overlap). `mise run lint:full` is stage A (`lint` +
+`mise test` = compliance then pytest). `mise lint-all` still runs the
+full-tree local lint set.
 
 | File type | Linter | Run |
 | --------- | ------ | --- |
-| Python (`.py`) | ruff (check + format) | `mise lint` + `mise format` |
-| YAML (`.github/*.yml`) | yamllint (config `.yamllint`) | `yamllint .github` — and CI `checks` |
-| Shell (`.githooks/pre-push`) | shellcheck | `shellcheck .githooks/pre-push` — and CI `checks` |
-| Markdown (all `*.md`) | markdownlint-cli2 (config `.markdownlint.jsonc`) | `mise lint-all`, fails — and CI `checks` |
+| Python (`.py`) | ruff (check + format) | `mise run lint:ruff` (alias `li`) + `mise format` |
+| YAML (`.github/*.yml`) | yamllint (config `.yamllint`) | `mise run lint:yaml` — and CI `checks` |
+| Shell (`.githooks/*`) | shellcheck | `mise run lint:shell` — and CI `checks` |
+| Markdown (`*.md`) | markdownlint-cli2 (config `.markdownlint.jsonc`) | `mise run lint:markdown` (changed) / `mise lint-all` (full tree) — and CI `checks` |
 | Workflows | arbitre + zizmor + pinact, poutine | all in CI (`workflow-lint` + `poutine` jobs); run locally before workflow edits too |
 
 Optional extras available but not installed: none — the primaries cover every
