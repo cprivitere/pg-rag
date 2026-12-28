@@ -17,6 +17,7 @@ costs seconds per test and races the outer pytest's `.pytest_cache`.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 
 import pytest
@@ -149,3 +150,67 @@ def test_no_gates_skips_the_slow_rows(capsys):
     payload = json.loads(capsys.readouterr().out)
     assert "skipped" in payload["gates"]
     assert payload["tree"]["head"], "the rest of the sheet must still be measured"
+
+
+def test_liveness_probe_never_calls_os_kill_on_windows(monkeypatch):
+    """Regression: on Windows signal 0 is CTRL_C_EVENT, so os.kill(pid, 0) injects
+    Ctrl+C into the console process group (KeyboardInterrupt / exit 130). The
+    Windows liveness path must use the safe read-only process-snapshot probe."""
+    monkeypatch.setattr(rf.os, "name", "nt")
+
+    def _bomb(*args, **kwargs):
+        raise AssertionError("os.kill must not be called on the Windows liveness path")
+
+    monkeypatch.setattr(rf.os, "kill", _bomb)
+    monkeypatch.setattr(rf.shutil, "which", lambda name: None)
+    monkeypatch.setattr(
+        rf,
+        "_pid_alive_windows",
+        lambda pid: "alive" if pid == os.getpid() else "not found",
+    )
+
+    result = rf.liveness()
+
+    assert result == {
+        "python_released_pid": "not found",
+        "python_self_pid": "alive",
+        "node": "node not on PATH",
+    }
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-only: real process-snapshot probe")
+def test_liveness_probe_is_safe_on_windows(monkeypatch):
+    """The real Windows probe classifies pids without os.kill (which would send
+    CTRL_C_EVENT / console Ctrl+C on Windows)."""
+
+    def _bomb(*args, **kwargs):
+        raise AssertionError("os.kill must not be called on the Windows liveness path")
+
+    monkeypatch.setattr(rf.os, "kill", _bomb)
+    monkeypatch.setattr(rf.shutil, "which", lambda name: None)
+
+    result = rf.liveness()
+
+    assert set(result) == {"python_released_pid", "python_self_pid", "node"}
+    assert result["python_released_pid"] != "alive"
+    assert result["python_self_pid"] == "alive"
+
+
+def test_liveness_probe_uses_os_kill_on_posix(monkeypatch):
+    """POSIX keeps the signal-0 existence probe (os.kill(pid, 0))."""
+    monkeypatch.setattr(rf.os, "name", "posix")
+    calls = []
+
+    def _fake_kill(pid, sig):
+        calls.append((pid, sig))
+        if pid == rf.RELEASED_PID:
+            raise ProcessLookupError(3, "No such process")
+
+    monkeypatch.setattr(rf.os, "kill", _fake_kill)
+    monkeypatch.setattr(rf.shutil, "which", lambda name: None)
+
+    result = rf.liveness()
+
+    assert calls == [(rf.RELEASED_PID, 0), (os.getpid(), 0)]
+    assert "ProcessLookupError" in result["python_released_pid"]
+    assert result["python_self_pid"] == "alive"

@@ -16,6 +16,7 @@ agentic method.
 - **Close.** Default close is gates green → commit → push: a bare "commit"
   means no push. Review markers (`review-last`, `review-pass*`) are local
   bookkeeping and are never pushed; only `v*` tags push.
+- **Merge.** Merging is a fresh user instruction, never inherited from a handoff or prior session's plan. Sole agent-workflow exception: a non-draft PR targeting `main` (`*.md` files only, head branch in this repo) is squash-merged by `.github/workflows/docs-automerge.yml` once the `CI` workflow succeeds. All other PRs stop for the user.
 
 ---
 
@@ -398,9 +399,9 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **681 collected / 85 deselected / 596 default** (asserted by `mise drift`
+  **684 collected / 85 deselected / 599 default** (asserted by `mise drift`
   against a real collection) — the 85 being 16 data-heavy tests + the 69
-  parametrized golden cases, so the default offline run leaves **596** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **599** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over

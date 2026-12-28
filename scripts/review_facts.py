@@ -49,6 +49,10 @@ LIMIT_PATHS = (
 # A pid no process can own, for the liveness row below.
 RELEASED_PID = 2147483646
 
+# Read-only Windows process snapshot (TH32CS_SNAPPROCESS): the liveness probe
+# never uses os.kill(pid, 0) on Windows — signal 0 is CTRL_C_EVENT there.
+_TH32CS_SNAPPROCESS = 0x00000002
+
 
 def _run_raw(argv: tuple[str, ...] | list[str]) -> tuple[int, str]:
     """`(returncode, stdout+stderr)`; `(-1, reason)` when it cannot even start."""
@@ -192,20 +196,107 @@ def tree() -> dict[str, object]:
     }
 
 
+def _pid_alive_posix(pid: int) -> str:
+    """POSIX liveness via the signal-0 existence probe."""
+    try:
+        os.kill(pid, 0)
+        return "alive"
+    except OSError as exc:
+        return f"{type(exc).__name__}(errno={exc.errno}, winerror={getattr(exc, 'winerror', None)})"
+
+
+def _pid_alive_windows(pid: int) -> str:
+    """Windows liveness via a read-only process snapshot (no os.kill / Ctrl+C).
+
+    Enumerates active process ids with `CreateToolhelp32Snapshot` — no handle
+    to any process and no memory access (the compliance scanner's forbidden
+    process-handle APIs stay unused). The snapshot handle is always closed.
+    """
+    import ctypes  # stdlib; local so POSIX never touches WinDLL
+    from ctypes import wintypes
+
+    invalid_handle = ctypes.c_void_p(-1).value
+
+    class _PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_void_p),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel32.CreateToolhelp32Snapshot
+    create.restype = wintypes.HANDLE
+    create.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    first = kernel32.Process32FirstW
+    first.restype = wintypes.BOOL
+    first.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+    nxt = kernel32.Process32NextW
+    nxt.restype = wintypes.BOOL
+    nxt.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+    close = kernel32.CloseHandle
+    close.restype = wintypes.BOOL
+    close.argtypes = [wintypes.HANDLE]
+
+    snapshot = create(_TH32CS_SNAPPROCESS, 0)
+    if not snapshot or snapshot == invalid_handle:
+        exc = ctypes.WinError(ctypes.get_last_error())
+        return f"{type(exc).__name__}(errno={exc.errno}, winerror={getattr(exc, 'winerror', None)})"
+    try:
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+        found = first(snapshot, ctypes.byref(entry))
+        while found:
+            if entry.th32ProcessID == pid:
+                return "alive"
+            found = nxt(snapshot, ctypes.byref(entry))
+        err = ctypes.get_last_error()
+        if err not in (0, 18):  # ERROR_NO_MORE_FILES ends enumeration normally
+            exc = ctypes.WinError(err)
+            return f"{type(exc).__name__}(errno={exc.errno}, winerror={getattr(exc, 'winerror', None)})"
+    finally:
+        close(snapshot)
+    return "not found"
+
+
+def _pid_alive(pid: int) -> str:
+    """Classify `pid` as alive/dead with no console side effects.
+
+    POSIX: `os.kill(pid, 0)` (the signal-0 existence probe).
+    Windows: a read-only process-id snapshot. `os.kill(pid, 0)` is NEVER used on
+    Windows — Python maps signal 0 to `CTRL_C_EVENT`, so it would send Ctrl+C
+    to the calling console process group (KeyboardInterrupt / exit 130) instead
+    of probing. The historical divergence this row records: on win32
+    `os.kill(pid, 0)` could report an exited process as alive while a handle
+    reference still lived, whereas Node/libuv (`GetExitCodeProcess`) reports
+    dead; the released pid measured by `liveness()` is the case where they agree.
+    """
+    if os.name == "nt":
+        return _pid_alive_windows(pid)
+    return _pid_alive_posix(pid)
+
+
 def liveness() -> dict[str, str]:
     """How each runtime classifies a pid nobody owns.
 
     The divergence this exists to record: on win32 `os.kill(pid, 0)` reports an
     *exited* process as alive while a reference to it still lives, and
     Node/libuv (`GetExitCodeProcess`) says dead. The released pid measured
-    below is the case where they agree. Reviewers kept re-measuring this by hand."""
-    try:
-        os.kill(RELEASED_PID, 0)
-        python = "alive"
-    except OSError as exc:
-        python = (
-            f"{type(exc).__name__}(errno={exc.errno}, winerror={getattr(exc, 'winerror', None)})"
-        )
+    below is the case where they agree. Reviewers kept re-measuring this by hand.
+
+    The probe is read-only and console-safe: on Windows signal 0 is CTRL_C_EVENT,
+    so os.kill(pid, 0) would inject Ctrl+C into the console process group; the
+    Windows path enumerates process ids from a read-only snapshot instead (the
+    same alive/dead answer Node gives for a released pid).
+    """
+    python = _pid_alive(RELEASED_PID)
     node = "node not on PATH"
     if shutil.which("node"):
         rc, out = _run(
@@ -219,15 +310,7 @@ def liveness() -> dict[str, str]:
             ]
         )
         node = out if rc == 0 else f"<node failed: {out}>"
-    return {"python_released_pid": python, "python_self_pid": _self_liveness(), "node": node}
-
-
-def _self_liveness() -> str:
-    try:
-        os.kill(os.getpid(), 0)
-        return "alive"
-    except OSError as exc:  # pragma: no cover - our own pid is alive
-        return f"{type(exc).__name__}: {exc}"
+    return {"python_released_pid": python, "python_self_pid": _pid_alive(os.getpid()), "node": node}
 
 
 def limits() -> list[str]:
