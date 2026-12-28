@@ -2,8 +2,9 @@
 
 `scripts/check_exec_bit.py` guards new `.py`/`.sh` scripts and `.githooks/*`
 files: new files must be mode 100755 in the git index (or executable on disk
-when untracked) and must start with a shebang. Tracked 755->644 flips fail.
-Raw-diff parsing is NUL-safe.
+when untracked) and must start with a shebang. Tracked 755->644 flips fail in
+the worktree diff and in the committed `--base` range. Raw-diff parsing is
+NUL-safe.
 """
 
 from __future__ import annotations
@@ -184,3 +185,43 @@ def test_tracked_githook_exec_flip_to_644_is_reported(tmp_path, monkeypatch, cap
     assert rc == 1
     assert ".githooks/pre-push" in out
     assert "executable bit lost" in out
+
+
+def test_base_mode_detects_committed_exec_flip(tmp_path, monkeypatch, capsys):
+    """A committed 755->644 flip inside the base..HEAD range is caught (clean CI)."""
+    repo = _init_repo(tmp_path)
+    tool = repo / "scripts" / "tool.py"
+    tool.write_text("#!/usr/bin/env python3\nprint('ok')\n", encoding="utf-8")
+    _git(repo, "add", "scripts/tool.py")
+    _git(repo, "update-index", "--chmod=+x", "scripts/tool.py")
+    _git(repo, "commit", "-m", "add tool")
+    _git(repo, "update-index", "--chmod=-x", "scripts/tool.py")
+    _git(repo, "commit", "-m", "drop exec bit")
+
+    monkeypatch.setattr(ceb, "ROOT", repo)
+    monkeypatch.chdir(repo)
+    rc = ceb.main(["--base", "HEAD~1"])
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert "executable bit lost" in out
+    assert "committed 100755->100644" in out
+    assert "scripts/tool.py" in out
+
+
+def test_base_mode_ignores_exec_gain(tmp_path, monkeypatch, capsys):
+    """644->755 is not a lost bit and must not fail the base-range scan."""
+    repo = _init_repo(tmp_path)
+    tool = repo / "scripts" / "tool.py"
+    tool.write_text("#!/usr/bin/env python3\nprint('ok')\n", encoding="utf-8")
+    _git(repo, "add", "scripts/tool.py")
+    _git(repo, "update-index", "--chmod=-x", "scripts/tool.py")
+    _git(repo, "commit", "-m", "add tool non-exec")
+    _git(repo, "update-index", "--chmod=+x", "scripts/tool.py")
+    _git(repo, "commit", "-m", "grant exec bit")
+
+    monkeypatch.setattr(ceb, "ROOT", repo)
+    monkeypatch.chdir(repo)
+    rc = ceb.main(["--base", "HEAD~1"])
+
+    assert rc == 0, capsys.readouterr().out

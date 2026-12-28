@@ -58,6 +58,14 @@ jobs:
         run: |
           set -euo pipefail
           uv run python scripts/check_lint_parity.py
+
+      - name: Exec-bit gate
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          uv run python scripts/check_exec_bit.py --base "${BASE_SHA:-HEAD~1}"
+
       - name: YAML lint
         run: |
           set -euo pipefail

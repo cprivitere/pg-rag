@@ -7,7 +7,8 @@ are `scripts/*.py` and `scripts/*.sh` (excluding `__init__.py`); hook files
 are direct children of `.githooks/`. For
 staged-added files the git index mode is authoritative (on
 core.fileMode=false boxes the worktree bit is decorative); untracked files
-fall back to os.access.
+fall back to os.access. Tracked in-scope files whose index/worktree mode
+flips 755->644 are also reported (staged + unstaged).
 
 The shebang half exists because ruff EXE002 cannot fire on Windows
 checkouts (FS modes are always 644, so nothing looks executable to ruff);
@@ -15,10 +16,11 @@ the index mode this gate reads is the only local signal, and CI's Linux
 checkout flags the same files. Check both halves before pushing scripts.
 
 CI passes --base <sha> (the PR base / push `before`): scope is then the
-files added between base and HEAD, because a clean CI checkout has no
-untracked or staged files. An all-zero base (manual dispatch) falls back
-to HEAD~1. In-range files are committed, so the HEAD index mode
-(`git ls-files -s`) is authoritative for them.
+files added between base and HEAD plus tracked 755->644 flips committed in
+that range, because a clean CI checkout has no untracked or staged files.
+An all-zero base (manual dispatch) falls back to HEAD~1. In-range files are
+committed, so the HEAD index mode (`git ls-files -s`) is authoritative for
+them.
 """
 
 from __future__ import annotations
@@ -136,15 +138,26 @@ def parse_raw_modes(raw_text: str) -> dict[str, tuple[str, str]]:
     return modes
 
 
-def lost_exec_flips() -> list[str]:
-    """Tracked scripts/githooks flipped 755->644 in the staged or unstaged diff."""
+def lost_exec_flips(base: str | None = None) -> list[str]:
+    """Tracked scripts/githooks flipped 755->644.
+
+    Scans committed flips in the `--base` range (when given) plus staged and
+    unstaged worktree diffs; a path is reported once, committed first.
+    """
     flips: dict[str, str] = {}
+    if base is not None:
+        committed = parse_raw_modes(
+            git_check_stdout("diff", "--raw", "-z", "--diff-filter=MR", base, "HEAD")
+        )
+        for path, (old, new) in committed.items():
+            if old == "100755" and new == "100644":
+                flips[path] = f"committed {old}->{new}"
     staged = parse_raw_modes(
         git_check_stdout("diff", "--cached", "--raw", "-z", "--diff-filter=MR")
     )
     unstaged = parse_raw_modes(git_check_stdout("diff", "--raw", "-z", "--diff-filter=MR"))
     for path, (old, new) in staged.items():
-        if old == "100755" and new == "100644":
+        if old == "100755" and new == "100644" and path not in flips:
             flips[path] = f"staged {old}->{new}"
     for path, (old, new) in unstaged.items():
         if old == "100755" and new == "100644" and path not in flips:
@@ -225,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         elif not os.access(ROOT / f, os.X_OK):
             findings.append(f"{f}: missing exec bit - fix: chmod +x {f}")
-    findings += lost_exec_flips()
+    findings += lost_exec_flips(base)
     for finding in findings:
         print(finding)
     return 1 if findings else 0

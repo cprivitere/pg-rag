@@ -488,7 +488,8 @@ test (prove the source is fine) or recording a deliberate contract change
 - **Source**: `scripts/lint_markdown_changed.py`, `scripts/check_lint_parity.py`,
   `scripts/check_exec_bit.py`, `scripts/check_commit_msg.py`; wired by
   `mise.toml` (`lint:fast`/`lint`/`lint:full` slices) and
-  `.github/workflows/ci.yml` (changed-markdown `--base`, parity step).
+  `.github/workflows/ci.yml` (changed-markdown `--base`, parity, exec-bit
+  `--base` steps).
 - **Contracts**: `lint_markdown_changed.py` lints only changed `*.md` files
   (default: staged + unstaged + unpushed; `--push`: unpushed-only and fail-closed
   on worktree overlap; `--base <sha>`: CI diff range, all-zero falls back to
@@ -499,8 +500,9 @@ test (prove the source is fine) or recording a deliberate contract change
   parallel `depends` list with no heavy slice; `--push` fails closed on
   worktree divergence in guarded config sources. `check_exec_bit.py` fails when
   a new `.py`/`.sh` script or `.githooks/*` file lacks exec bit or a line-1
-  shebang, and when a tracked in-scope file flips 755→644 (NUL-safe raw-diff
-  parsing; `--base` for CI added-range scan). `check_commit_msg.py` warns but
+  shebang, and when a tracked in-scope file flips 755→644 (staged/unstaged or
+  committed inside the `--base..HEAD` range; NUL-safe raw-diff parsing;
+  `--base` also scans files added in the CI range). `check_commit_msg.py` warns but
   never blocks (exit 0) for missing `feat|fix|impv|docs|test|build` prefixes
   (optional scope/bang); Merge and `release:` are exempt; `--self-test` pins the
   contract.

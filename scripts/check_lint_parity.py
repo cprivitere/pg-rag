@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,21 +65,22 @@ REQUIRED_TASKS = (
     "test",
 )
 
-# Every one of these command tokens must appear in .github/workflows/ci.yml.
+# Every one of these command tokens must appear in a `run` command of the
+# `checks` job in .github/workflows/ci.yml (comments and other jobs ignored).
 CI_REQUIRED_TOKENS = (
     "ruff check src scripts tests",
     "ruff format --check src scripts tests",
     "scripts/check_docs.py",
     "scripts/check_constraints.py",
     "yamllint .github",
-    "shellcheck .githooks/",
+    "shellcheck .githooks/pre-push",
     "scripts/lint_markdown_changed.py",
     "scripts/check_lint_parity.py",
+    "scripts/check_exec_bit.py",
 )
 
 PRE_COMMIT_REF_RE = re.compile(r"mise run ([a-z0-9:._-]+)")
 LINT_MENTION_RE = re.compile(r"(?<![A-Za-z0-9_-])lint:[a-z0-9-]+")
-FAST_TASK_RE = re.compile(r"""['"]([a-z0-9:._-]+)['"]""")
 
 
 def die(msg: str) -> int:
@@ -138,18 +140,65 @@ def mise_tasks() -> set[str] | None:
     return tasks
 
 
-def linting_section(text: str) -> str:
+def _task_defs() -> dict[str, object] | None:
+    """Parse the `[tasks]` table from mise.toml (None on any parse failure)."""
+    path = ROOT / "mise.toml"
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        print(f"lint-parity: cannot parse mise.toml: {exc}", file=sys.stderr)
+        return None
+    tasks = data.get("tasks")
+    if not isinstance(tasks, dict):
+        print("lint-parity: mise.toml has no [tasks] table", file=sys.stderr)
+        return None
+    return tasks
+
+
+def _depends_list(task_def: object) -> list[str] | None:
+    """The task's `depends` as a list of task names, or None if malformed."""
+    if not isinstance(task_def, dict):
+        return None
+    deps = task_def.get("depends")
+    if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
+        return None
+    return deps
+
+
+def _run_refs(task_def: object) -> list[str]:
+    """Task names referenced via `mise run <name>` in a task's `run` value(s)."""
+    if not isinstance(task_def, dict):
+        return []
+    run = task_def.get("run")
+    if isinstance(run, str):
+        commands = [run]
+    elif isinstance(run, list):
+        commands = [c for c in run if isinstance(c, str)]
+    else:
+        commands = []
+    refs: list[str] = []
+    for command in commands:
+        refs.extend(PRE_COMMIT_REF_RE.findall(command))
+    return refs
+
+
+def linting_section(text: str) -> str | None:
+    """The `## Linting` section body, or None when the heading is absent."""
     lines = text.splitlines()
+    found = False
     in_section = False
     kept: list[str] = []
     for line in lines:
         if line.startswith("## Linting"):
             in_section = True
+            found = True
             continue
         if in_section and line.startswith("## "):
             break
         if in_section:
             kept.append(line)
+    if not found:
+        return None
     return "\n".join(kept)
 
 
@@ -169,6 +218,12 @@ def check_agents_mentions(tasks: set[str]) -> int:
         print("lint-parity: cannot read AGENTS.md", file=sys.stderr)
         return 2
     section = linting_section(path.read_text(encoding="utf-8"))
+    if section is None or not section.strip():
+        print(
+            "lint-parity: AGENTS.md has no non-empty '## Linting' section",
+            file=sys.stderr,
+        )
+        return 2
     for mention in LINT_MENTION_RE.findall(section):
         if mention not in tasks:
             print(f"lint-parity: AGENTS.md names '{mention}', not defined in mise.toml")
@@ -196,62 +251,15 @@ def check_internal_refs(tasks: set[str]) -> int:
     return fail
 
 
-def fast_stanza_body() -> str | None:
-    path = ROOT / "mise.toml"
-    if not path.is_file():
-        print("lint-parity: cannot read mise.toml", file=sys.stderr)
-        return None
-    in_fast = False
-    body: list[str] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.strip() == '[tasks."lint:fast"]':
-            in_fast = True
-            continue
-        if in_fast and line.startswith("["):
-            break
-        if in_fast:
-            body.append(line)
-    text = "\n".join(body).strip()
-    if not text:
-        print("lint-parity: lint:fast stanza missing or empty in mise.toml", file=sys.stderr)
-        return None
-    return text
-
-
-def task_stanza_body(task_name: str) -> str | None:
-    path = ROOT / "mise.toml"
-    if not path.is_file():
-        print("lint-parity: cannot read mise.toml", file=sys.stderr)
-        return None
-    needle = f'[tasks."{task_name}"]'
-    # Plain [tasks.lint] is valid TOML too.
-    plain = f"[tasks.{task_name}]"
-    in_task = False
-    body: list[str] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if stripped in {needle, plain}:
-            in_task = True
-            continue
-        if in_task and stripped.startswith("["):
-            break
-        if in_task:
-            body.append(line)
-    text = "\n".join(body).strip()
-    if not text:
-        print(f"lint-parity: {task_name} stanza missing or empty in mise.toml", file=sys.stderr)
-        return None
-    return text
-
-
 def check_fast_weight() -> int:
-    fail = 0
-    body = fast_stanza_body()
-    if body is None:
+    """lint:fast's `depends` must not contain heavy slices."""
+    tasks = _task_defs()
+    if tasks is None:
         return 2
-    fast = set(FAST_TASK_RE.findall(body))
+    deps = _depends_list(tasks.get("lint:fast")) or []
+    fail = 0
     for heavy in HEAVY_SLICES:
-        if heavy in fast:
+        if heavy in deps:
             print(
                 f"lint-parity: heavy slice '{heavy}' in lint:fast "
                 "(commit stage must stay seconds-scale)"
@@ -261,60 +269,114 @@ def check_fast_weight() -> int:
 
 
 def check_fast_depends() -> int:
-    """lint:fast must stay a parallel `depends` list, not sequential `run`."""
-    body = fast_stanza_body()
-    if body is None:
+    """lint:fast must stay a non-empty parallel `depends` list, with no `run`."""
+    tasks = _task_defs()
+    if tasks is None:
         return 2
-    if not re.search(r"^depends\s*=", body, re.MULTILINE) or re.search(
-        r"^run\s*=", body, re.MULTILINE
-    ):
-        print(
-            "lint-parity: lint:fast must use a parallel `depends` list "
-            "(sequential `run` would serialize cheap independent checks)"
-        )
+    fast = tasks.get("lint:fast")
+    deps = _depends_list(fast)
+    if not isinstance(fast, dict) or "run" in fast or not deps:
+        print("lint-parity: lint:fast must use a non-empty parallel `depends` list (no `run` key)")
         return 1
     return 0
 
 
 def check_lint_composition() -> int:
-    """lint (pre-push) runs lint:fast and markdown-push; lint:full runs lint and test."""
-    fail = 0
-    lint_body = task_stanza_body("lint")
-    if lint_body is None:
+    """lint (pre-push) runs lint:fast and markdown-push (never test);
+    lint:full runs exactly lint and test (not a prefix match on lint:fast)."""
+    tasks = _task_defs()
+    if tasks is None:
         return 2
-    if "lint:fast" not in lint_body:
+    fail = 0
+    lint_refs = set(_run_refs(tasks.get("lint")))
+    if "lint:fast" not in lint_refs:
         print("lint-parity: lint must run lint:fast")
         fail = 1
-    if "lint:markdown-push" not in lint_body:
+    if "lint:markdown-push" not in lint_refs:
         print("lint-parity: lint must run lint:markdown-push")
         fail = 1
-    if "test" in FAST_TASK_RE.findall(lint_body):
+    if "test" in lint_refs:
         print("lint-parity: lint must not run the full test suite directly")
         fail = 1
 
-    full_body = task_stanza_body("lint:full")
-    if full_body is None:
-        return 2
-    if not re.search(r"\bmise run lint\b", full_body):
+    full_refs = set(_run_refs(tasks.get("lint:full")))
+    if "lint" not in full_refs:
         print("lint-parity: lint:full must run lint")
         fail = 1
-    if not re.search(r"\bmise run test\b", full_body):
+    if "test" not in full_refs:
         print("lint-parity: lint:full must run test")
         fail = 1
     return fail
 
 
+def _strip_yaml_comment(line: str) -> str:
+    """Drop a YAML comment (a `#` at start or after whitespace, outside quotes)."""
+    in_single = in_double = False
+    for i, ch in enumerate(line):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double and (i == 0 or line[i - 1].isspace()):
+            return line[:i].rstrip()
+    return line.rstrip()
+
+
+def ci_checks_run_text(text: str) -> str:
+    """Run-command bodies of the `checks` job in ci.yml (comments stripped)."""
+    lines = [_strip_yaml_comment(line) for line in text.splitlines()]
+    start = None
+    for idx, line in enumerate(lines):
+        if re.match(r"^  checks:\s*$", line):
+            start = idx + 1
+            break
+    if start is None:
+        return ""
+    block: list[str] = []
+    for line in lines[start:]:
+        if line.strip():
+            indent = len(line) - len(line.lstrip(" "))
+            if indent <= 2:
+                break
+        block.append(line)
+    commands: list[str] = []
+    i = 0
+    while i < len(block):
+        line = block[i]
+        m = re.match(r"^(\s*)(?:-\s+)?run:\s*(.*)$", line)
+        if not m:
+            i += 1
+            continue
+        rest = m.group(2).strip()
+        if rest[:1] in ("|", ">"):
+            run_indent = len(m.group(1))
+            i += 1
+            body: list[str] = []
+            while i < len(block):
+                ln = block[i]
+                if ln.strip() and len(ln) - len(ln.lstrip(" ")) <= run_indent:
+                    break
+                body.append(ln)
+                i += 1
+            commands.append("\n".join(body))
+            continue
+        if rest:
+            commands.append(rest)
+        i += 1
+    return "\n".join(commands)
+
+
 def check_ci_parity() -> int:
-    """CI checks job must carry the core gate commands."""
+    """CI `checks` job run commands must carry the core gate tokens."""
     path = ROOT / ".github" / "workflows" / "ci.yml"
     if not path.is_file():
         print("lint-parity: cannot read .github/workflows/ci.yml", file=sys.stderr)
         return 2
-    text = path.read_text(encoding="utf-8")
+    run_text = ci_checks_run_text(path.read_text(encoding="utf-8"))
     fail = 0
     for token in CI_REQUIRED_TOKENS:
-        if token not in text:
-            print(f"lint-parity: ci.yml missing required gate token: {token!r}")
+        if token not in run_text:
+            print(f"lint-parity: ci.yml checks job missing required gate token: {token!r}")
             fail = 1
     return fail
 

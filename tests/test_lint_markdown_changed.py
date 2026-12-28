@@ -9,6 +9,7 @@ markdownlint-cli2 with `.markdownlint.jsonc`.
 from __future__ import annotations
 
 import subprocess
+from types import SimpleNamespace
 
 import scripts.lint_markdown_changed as lmc
 
@@ -24,6 +25,28 @@ def test_in_scope_only_markdown():
     assert lmc.in_scope("docs/guide.md")
     assert not lmc.in_scope("scripts/foo.py")
     assert not lmc.in_scope("README.txt")
+
+
+def test_git_uses_nul_delimited_bytes_and_decodes_paths(monkeypatch):
+    """`git()` must pass `-z`, read raw bytes, split on NUL, and decode paths
+    (spaces and non-ASCII survive without core.quotePath quoting)."""
+    captured: dict[str, object] = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        return SimpleNamespace(stdout=b"docs/caf\xc3\xa9.md\0docs/my note.md\0")
+
+    monkeypatch.setattr(lmc.subprocess, "run", fake_run)
+
+    paths = lmc.git("diff", "--name-only", "HEAD")
+
+    assert paths == ["docs/café.md", "docs/my note.md"]
+    cmd = captured["cmd"]
+    assert cmd == ["git", "diff", "--name-only", "HEAD", "-z"]
+    kwargs = captured["kwargs"]
+    assert kwargs.get("capture_output") is True
+    assert not kwargs.get("text")
 
 
 def test_unpushed_base_prefers_upstream(monkeypatch):
@@ -173,6 +196,11 @@ def test_main_push_fails_when_no_pushed_range(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(lmc, "ROOT", tmp_path)
     monkeypatch.chdir(tmp_path)
 
+    def no_linter(cmd, **kwargs):
+        raise AssertionError(f"linter must not run on no-pushed-range: {cmd}")
+
+    monkeypatch.setattr(lmc.subprocess, "run", no_linter)
+
     rc = lmc.main(["--push"])
     err = capsys.readouterr().err
 
@@ -190,8 +218,12 @@ def test_main_push_fails_closed_on_worktree_overlap(tmp_path, monkeypatch, capsy
             return ["README.md"]
         raise AssertionError(args)
 
+    def no_linter(cmd, **kwargs):
+        raise AssertionError(f"linter must never run on worktree overlap: {cmd}")
+
     monkeypatch.setattr(lmc, "unpushed_base", lambda: "BASE")
     monkeypatch.setattr(lmc, "git", fake_git)
+    monkeypatch.setattr(lmc.subprocess, "run", no_linter)
     monkeypatch.setattr(lmc, "ROOT", tmp_path)
     monkeypatch.chdir(tmp_path)
 
