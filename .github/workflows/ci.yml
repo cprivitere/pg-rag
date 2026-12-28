@@ -26,6 +26,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up uv with Python
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -53,6 +54,10 @@ jobs:
           set -euo pipefail
           uv run python scripts/check_constraints.py
 
+      - name: Lint parity
+        run: |
+          set -euo pipefail
+          uv run python scripts/check_lint_parity.py
       - name: YAML lint
         run: |
           set -euo pipefail
@@ -68,6 +73,14 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
+
+      - name: Changed markdown lint
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          MARKDOWNLINT: npx -y markdownlint-cli2@0.24.2
+        run: |
+          set -euo pipefail
+          uv run python scripts/lint_markdown_changed.py --base "${BASE_SHA:-HEAD~1}"
 
       - name: Markdown lint
         run: |

@@ -481,10 +481,37 @@ test (prove the source is fine) or recording a deliberate contract change
 - **Change ⇒** `uv run pytest tests/test_review_facts.py`, then `uv run python scripts/review_facts.py`
   to see the sheet a review pass pastes into its shared context.
 
+### L13 — Lint-slice scripts (changed-markdown, parity, exec-bit, commit-msg)
+
+- **Tests**: `test_lint_markdown_changed.py`, `test_check_lint_parity.py`,
+  `test_check_exec_bit.py`, `test_check_commit_msg.py`
+- **Source**: `scripts/lint_markdown_changed.py`, `scripts/check_lint_parity.py`,
+  `scripts/check_exec_bit.py`, `scripts/check_commit_msg.py`; wired by
+  `mise.toml` (`lint:fast`/`lint`/`lint:full` slices) and
+  `.github/workflows/ci.yml` (changed-markdown `--base`, parity step).
+- **Contracts**: `lint_markdown_changed.py` lints only changed `*.md` files
+  (default: staged + unstaged + unpushed; `--push`: unpushed-only and fail-closed
+  on worktree overlap; `--base <sha>`: CI diff range, all-zero falls back to
+  `HEAD~1`), untracked files out of scope, invokes markdownlint-cli2 with
+  `.markdownlint.jsonc` (`MARKDOWNLINT` env override). `check_lint_parity.py`
+  fails on drift between mise task names, CI gate tokens, and AGENTS lint
+  mentions; `mise run` refs in `mise.toml`/CI resolve; `lint:fast` stays a
+  parallel `depends` list with no heavy slice; `--push` fails closed on
+  worktree divergence in guarded config sources. `check_exec_bit.py` fails when
+  a new `.py`/`.sh` script or `.githooks/*` file lacks exec bit or a line-1
+  shebang, and when a tracked in-scope file flips 755→644 (NUL-safe raw-diff
+  parsing; `--base` for CI added-range scan). `check_commit_msg.py` warns but
+  never blocks (exit 0) for missing `feat|fix|impv|docs|test|build` prefixes
+  (optional scope/bang); Merge and `release:` are exempt; `--self-test` pins the
+  contract.
+- **Change ⇒** `uv run pytest tests/test_lint_markdown_changed.py
+  tests/test_check_lint_parity.py tests/test_check_exec_bit.py
+  tests/test_check_commit_msg.py`, then `mise run lint:fast` and `mise drift`.
+
 ## Hard rules (no exceptions)
 
 1. A test that **changes an assertion** is a **contract change** — state the
-   new contract in the test and run the layer's sibling suite (L1–L12 above).
+   new contract in the test and run the layer's sibling suite (L1–L13 above).
 2. A test that **fails without a contract change** is a **regression in
    source** — fix the source, not the test.
 3. Never hand-edit a build artifact to satisfy a test (the store's `documents`

@@ -235,10 +235,80 @@ shell = "pwsh -NoProfile -Command"
 run = "Get-Content '{{ env.LOGS_DIR }}/llm.log' -ErrorAction SilentlyContinue -Wait -Tail 20"
 alias = "tll"
 
-[tasks.lint]
-description = "Ruff check: static analysis of src/, scripts/, tests/ (fails on regression)"
+[tasks."lint:ruff"]
+description = "Ruff check (commit-fast slice)"
 run = "ruff check src scripts tests"
 alias = "li"
+
+[tasks."lint:ruff-format"]
+description = "Ruff format check (commit-fast slice)"
+run = "ruff format --check src scripts tests"
+
+[tasks."lint:yaml"]
+description = "YAML lint (commit-fast slice)"
+run = "yamllint .github"
+
+[tasks."lint:shell"]
+description = "Shellcheck githooks (commit-fast slice)"
+shell = "bash -c"
+run = "shellcheck .githooks/*"
+
+[tasks."lint:markdown"]
+description = "Changed-files markdown gate: staged + unstaged + unpushed commits (commit-fast slice; untracked out of scope)"
+run = "uv run python scripts/lint_markdown_changed.py"
+
+[tasks."lint:markdown-push"]
+description = "Pre-push markdown: unpushed-commit files only, fail closed on worktree overlap"
+run = "uv run python scripts/lint_markdown_changed.py --push"
+
+[tasks."lint:drift"]
+description = "Docs/contract drift gate (commit-fast slice)"
+run = "uv run python scripts/check_docs.py"
+
+[tasks."lint:exec-bit"]
+description = "Executable-bit / shebang gate for scripts and githooks (commit-fast slice)"
+run = "uv run python scripts/check_exec_bit.py"
+
+[tasks."lint:parity"]
+description = "Lint-parity drift guard: mise tasks / CI steps / AGENTS lint mentions (commit-fast slice)"
+run = "uv run python scripts/check_lint_parity.py"
+
+[tasks."lint:parity-push"]
+description = "Pre-push parity: fail closed on worktree divergence in config sources"
+run = "uv run python scripts/check_lint_parity.py --push"
+
+[tasks."lint:commit"]
+description = "Commit-msg prefix self-test (commit-fast slice)"
+run = "uv run python scripts/check_commit_msg.py --self-test"
+
+[tasks."lint:fast"]
+description = "Commit stage: seconds-scale checks (parallel)"
+depends = [
+  "lint:ruff",
+  "lint:ruff-format",
+  "lint:yaml",
+  "lint:shell",
+  "lint:markdown",
+  "lint:drift",
+  "lint:exec-bit",
+  "lint:parity",
+  "lint:commit",
+]
+
+[tasks.lint]
+description = "Pre-push gate: fast slices + changed-markdown --push (fail closed on worktree overlap)"
+run = [
+  "mise run lint:fast",
+  "mise run lint:markdown-push",
+  "mise run lint:parity-push",
+]
+
+[tasks."lint:full"]
+description = "Full gate (stage A): lint + test (compliance then pytest)"
+run = [
+  "mise run lint",
+  "mise run test",
+]
 
 [tasks.format]
 description = "Ruff format + safe autofix (import sort, unused imports, f-strings)"
@@ -249,7 +319,7 @@ run = [
 alias = "fo"
 
 [tasks.lint-all]
-description = "All local linters: ruff, format-check, yaml, shell hook, markdown (fails)"
+description = "All local linters: ruff, format-check, yaml, shell hook, markdown (full tree)"
 run = [
   "ruff check src scripts tests",
   "ruff format --check src scripts tests",
