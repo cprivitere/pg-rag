@@ -145,6 +145,11 @@ def _clean_tree(tmp_path: Path, **overrides: str | None) -> Path:
             + f"{len(goldens)} files exist today entity {len(goldens)} 0 store-only\n"
         ),
         ".agents/skills/pg-rag/SKILL.md": skill.format(n="pg-rag") + "DOCUMENTS_VERSION\n",
+        "TODO.md": (
+            "# Backlog\n\n"
+            "- [ ] **Demo backlog entry** — keep it open. "
+            "**Effort:** S **Impact:** low — Suspects: `src/pgrag/cli.py`\n"
+        ),
     }
     for name in ("pg-data", "retrieval", "testing", "stall-pricing"):
         files[f".agents/skills/{name}/SKILL.md"] = skill.format(n=name)
@@ -393,6 +398,7 @@ def test_a_provisioned_tree_reports_no_drift(tmp_path, monkeypatch, capsys):
         ("mise.toml", "cannot parse mise.toml"),
         ("scripts/services.py", "scripts/services.py missing"),
         (".agents/skills/evaluation/SKILL.md", "evaluation skill missing"),
+        ("TODO.md", "TODO.md missing"),
     ],
 )
 def test_a_missing_input_is_loud_and_never_a_traceback(
@@ -415,6 +421,67 @@ def test_the_real_docs_point_only_at_live_files():
     invariant `mise drift` reports, pinned here so a doc edit that names a
     deleted script fails in the offline suite too."""
     assert cd._all_missing_doc_refs() == []
+
+
+def test_todo_checked_box_is_rejected(tmp_path, monkeypatch, capsys):
+    """A checked backlog box is a completed entry leaking back into TODO."""
+    monkeypatch.setattr(
+        cd,
+        "ROOT",
+        _clean_tree(tmp_path, **{"TODO.md": "# Backlog\n\n- [x] **Done thing** — shipped.\n"}),
+    )
+    assert cd.main() == 1
+    out = capsys.readouterr().out
+    assert "TODO.md is not open-only" in out
+    assert "checked box" in out
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- **DONE 2026-10-15 — shipped thing**",
+        "- Topic: CLEAR as of 2026-10-15.",
+        "- COMPLETED: shipped thing",
+        "- Flaky golden queue: DONE as of 2026-10-15.",
+    ],
+)
+def test_todo_completed_marker_is_rejected(tmp_path, monkeypatch, capsys, line):
+    """A DONE/CLEAR/COMPLETED entry marker is narration, not an open backlog —
+    including the repo's historical `- Topic: CLEAR as of ...` bullet shape,
+    not only a marker at the start of the line."""
+    monkeypatch.setattr(
+        cd,
+        "ROOT",
+        _clean_tree(tmp_path, **{"TODO.md": f"# Backlog\n\n{line}\n"}),
+    )
+    assert cd.main() == 1
+    out = capsys.readouterr().out
+    assert "TODO.md is not open-only" in out
+    assert "completed marker" in out
+
+
+def test_todo_open_only_backlog_passes(tmp_path, monkeypatch, capsys):
+    """A valid open-only backlog passes the TODO gate — including an open
+    entry that legitimately quotes DONE/CLEAR/COMPLETED words."""
+    monkeypatch.setattr(
+        cd,
+        "ROOT",
+        _clean_tree(
+            tmp_path,
+            **{
+                "TODO.md": (
+                    "# Backlog\n\n"
+                    "Open-only backlog. Delete when done.\n\n"
+                    "- [ ] **Thing** — do it; reject DONE/CLEAR/COMPLETED markers. "
+                    "**Effort:** S **Impact:** high — Suspects: `x.py`\n"
+                )
+            },
+        ),
+    )
+    assert cd.main() == 0
+    out = capsys.readouterr().out
+    assert "TODO.md is open-only backlog" in out
+    assert "0 drift" in out
 
 
 def test_task_list_accepts_colon_namespaced_tasks(tmp_path, monkeypatch, capsys):

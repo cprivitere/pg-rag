@@ -248,9 +248,11 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 - **Intake is three categories.** (1) behaviour nobody intended, (2) a claim the
   code or its docs make that the code does not honour, (3) a gate whose
   documentation is stronger than its check. Anything else is out of scope: say so
-  in the request. `TODO.md` is the accepted backlog — never re-raise those
-  items, and do not widen scope to untouched files except where one makes a
-  claim about a file that changed.
+  in the request. `TODO.md` is the accepted backlog under the open-only backlog rule
+  (`- [ ]` entries with Effort/Impact/Suspects only; no `[x]`, no completed-entry
+  narration — git history is the record). Never re-raise those items, and do not
+  widen scope to untouched files except where one makes a claim about a file that
+  changed.
 - **Report to the fixed contract.** Severity (critical / high / medium / low /
   nit) · `file:line` · the defect · evidence (an exact quote or command output) ·
   the fix · `verified` or `[INFERENCE]`; then one verdict — **ship** /
@@ -350,7 +352,7 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
   platform liveness, clone-invisible inputs); the protocol that consumes it is
   the `frozen-review` skill.
 - `docs/TEST_CONTRACTS.md` — layer→tests→contract map + regression-triage
-  protocol (read before changing behavior/tests); `TODO.md` — backlog.
+  protocol (read before changing behavior/tests); `TODO.md` — open-only backlog.
 - `scripts/services.py` — start/stop/status for the LLM + Gradio chat
   (cross-platform: stdlib only, `os.name`-gated, `ss`/`lsof`/`killpg` on POSIX.
   The `.mise/tasks/*.ps1` service scripts it replaced are gone — but `logs`,
@@ -397,9 +399,9 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **677 collected / 85 deselected / 592 default** (asserted by `mise drift`
+  **684 collected / 85 deselected / 599 default** (asserted by `mise drift`
   against a real collection) — the 85 being 16 data-heavy tests + the 69
-  parametrized golden cases, so the default offline run leaves **592** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **599** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over
