@@ -347,11 +347,13 @@ test (prove the source is fine) or recording a deliberate contract change
 
 - **Tests**: `test_lint.py`
 - **Source**: `ruff.toml` (repo root — the single rule source), `mise.toml`
-  `[tools]` (ruff) and `[tasks.lint]/[tasks.format]` (no runtime/dev dependency).
-  CI runner: `.github/workflows/ci.yml`
+  `[tools]` (ruff) and the live ruff stanzas `[tasks."lint:ruff"]`,
+  `[tasks."lint:ruff-format"]`, `[tasks.lint-all]`, `[tasks.format]`
+  (no runtime/dev dependency). CI runner: `.github/workflows/ci.yml`
   (`checks` job enforces this layer: `ruff check`, `ruff format --check`, drift,
-  compliance, yamllint, shellcheck, markdownlint; workflow scanning in CI is
-  poutine only), plus local-only validators (`arbitre`, `zizmor`, `pinact` —
+  compliance, yamllint, shellcheck, markdownlint, plus the L13 steps
+  changed-markdown, parity, exec-bit; workflow scanning in CI is poutine
+  only), plus local-only validators (`arbitre`, `zizmor`, `pinact` —
   run before workflow edits).
 - **Contracts**: `ruff check src scripts tests` returns 0 (mise tool locally,
   `uvx ruff` in CI) — any new

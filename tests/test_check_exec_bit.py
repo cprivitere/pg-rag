@@ -43,6 +43,17 @@ def _init_repo(tmp_path: Path) -> Path:
     return repo
 
 
+def _grant_exec(repo: Path, rel: str) -> None:
+    """Grant +x in the worktree AND the index.
+
+    `git update-index --chmod=+x` alone only edits the index; on POSIX with
+    core.fileMode=true the 0644 worktree file then reads as an unstaged
+    755->644 loss.
+    """
+    (repo / rel).chmod(0o755)
+    _git(repo, "update-index", "--chmod=+x", rel)
+
+
 def test_self_test_passes():
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), "--self-test"],
@@ -113,6 +124,8 @@ def test_new_githook_missing_exec_bit_is_reported(tmp_path, monkeypatch, capsys)
     assert rc == 1
     assert ".githooks/pre-commit" in out
     assert "not executable" in out
+    assert "chmod +x .githooks/pre-commit" in out
+    assert "git update-index --chmod=+x .githooks/pre-commit" in out
 
 
 def test_new_script_with_exec_bit_and_shebang_passes(tmp_path, monkeypatch, capsys):
@@ -120,7 +133,7 @@ def test_new_script_with_exec_bit_and_shebang_passes(tmp_path, monkeypatch, caps
     good = repo / "scripts" / "new_tool.py"
     good.write_text("#!/usr/bin/env python3\nprint('hi')\n", encoding="utf-8")
     _git(repo, "add", "scripts/new_tool.py")
-    _git(repo, "update-index", "--chmod=+x", "scripts/new_tool.py")
+    _grant_exec(repo, "scripts/new_tool.py")
 
     monkeypatch.setattr(ceb, "ROOT", repo)
     monkeypatch.chdir(repo)
@@ -135,7 +148,7 @@ def test_executable_script_missing_shebang_is_reported(tmp_path, monkeypatch, ca
     bad = repo / "scripts" / "no_shebang.py"
     bad.write_text('"""No shebang."""\nprint("hi")\n', encoding="utf-8")
     _git(repo, "add", "scripts/no_shebang.py")
-    _git(repo, "update-index", "--chmod=+x", "scripts/no_shebang.py")
+    _grant_exec(repo, "scripts/no_shebang.py")
 
     monkeypatch.setattr(ceb, "ROOT", repo)
     monkeypatch.chdir(repo)
@@ -146,12 +159,34 @@ def test_executable_script_missing_shebang_is_reported(tmp_path, monkeypatch, ca
     assert "no line-1 shebang" in out
 
 
+def test_lost_exec_flip_hints_match_stage(monkeypatch):
+    """Unstaged loss is fixed by chmod alone; staged/committed need both."""
+    raw_committed = ":100755 100644 a b M\0scripts/committed.py\0"
+    raw_staged = ":100755 100644 a b M\0scripts/staged.py\0"
+    raw_unstaged = ":100755 100644 a b M\0scripts/unstaged.py\0"
+
+    def fake_git(*args):
+        if "--cached" in args:
+            return raw_staged
+        if args[-1] == "HEAD":
+            return raw_committed
+        return raw_unstaged
+
+    monkeypatch.setattr(ceb, "git_check_stdout", fake_git)
+    lines = ceb.lost_exec_flips("HEAD~1")
+    by_path = {line.split(":", 1)[0]: line for line in lines}
+    assert "fix: chmod +x scripts/unstaged.py" in by_path["scripts/unstaged.py"]
+    assert "update-index" not in by_path["scripts/unstaged.py"]
+    for path in ("scripts/staged.py", "scripts/committed.py"):
+        assert f"fix: chmod +x {path} && git update-index --chmod=+x {path}" in by_path[path]
+
+
 def test_tracked_exec_flip_to_644_is_reported(tmp_path, monkeypatch, capsys):
     repo = _init_repo(tmp_path)
     tool = repo / "scripts" / "tool.py"
     tool.write_text("#!/usr/bin/env python3\nprint('ok')\n", encoding="utf-8")
     _git(repo, "add", "scripts/tool.py")
-    _git(repo, "update-index", "--chmod=+x", "scripts/tool.py")
+    _grant_exec(repo, "scripts/tool.py")
     _git(repo, "commit", "-m", "add tool")
 
     # Flip the tracked mode to non-executable in the index.
@@ -172,7 +207,7 @@ def test_tracked_githook_exec_flip_to_644_is_reported(tmp_path, monkeypatch, cap
     hook = repo / ".githooks" / "pre-push"
     hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     _git(repo, "add", ".githooks/pre-push")
-    _git(repo, "update-index", "--chmod=+x", ".githooks/pre-push")
+    _grant_exec(repo, ".githooks/pre-push")
     _git(repo, "commit", "-m", "add hook")
 
     _git(repo, "update-index", "--chmod=-x", ".githooks/pre-push")
@@ -193,7 +228,7 @@ def test_base_mode_detects_committed_exec_flip(tmp_path, monkeypatch, capsys):
     tool = repo / "scripts" / "tool.py"
     tool.write_text("#!/usr/bin/env python3\nprint('ok')\n", encoding="utf-8")
     _git(repo, "add", "scripts/tool.py")
-    _git(repo, "update-index", "--chmod=+x", "scripts/tool.py")
+    _grant_exec(repo, "scripts/tool.py")
     _git(repo, "commit", "-m", "add tool")
     _git(repo, "update-index", "--chmod=-x", "scripts/tool.py")
     _git(repo, "commit", "-m", "drop exec bit")
@@ -217,7 +252,7 @@ def test_base_mode_ignores_exec_gain(tmp_path, monkeypatch, capsys):
     _git(repo, "add", "scripts/tool.py")
     _git(repo, "update-index", "--chmod=-x", "scripts/tool.py")
     _git(repo, "commit", "-m", "add tool non-exec")
-    _git(repo, "update-index", "--chmod=+x", "scripts/tool.py")
+    _grant_exec(repo, "scripts/tool.py")
     _git(repo, "commit", "-m", "grant exec bit")
 
     monkeypatch.setattr(ceb, "ROOT", repo)

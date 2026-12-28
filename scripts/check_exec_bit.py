@@ -162,11 +162,19 @@ def lost_exec_flips(base: str | None = None) -> list[str]:
     for path, (old, new) in unstaged.items():
         if old == "100755" and new == "100644" and path not in flips:
             flips[path] = f"unstaged {old}->{new}"
-    return [
-        f"{path}: executable bit lost ({how}) - fix: git update-index --chmod=+x {path}"
-        for path, how in sorted(flips.items())
-        if is_in_scope(path)
-    ]
+    findings: list[str] = []
+    for path, how in sorted(flips.items()):
+        if not is_in_scope(path):
+            continue
+        if how.startswith("unstaged "):
+            # Index already records 755; only the worktree bit is missing.
+            fix = f"chmod +x {path}"
+        else:
+            # Staged/committed loss: restore both the index mode and the
+            # worktree bit, so the next run cannot report unstaged loss.
+            fix = f"chmod +x {path} && git update-index --chmod=+x {path}"
+        findings.append(f"{path}: executable bit lost ({how}) - fix: {fix}")
+    return findings
 
 
 def has_shebang(first_line: str) -> bool:
@@ -234,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
                 where = "committed with" if base is not None else "staged with"
                 findings.append(
                     f"{f}: {where} index mode {mode}, not executable"
-                    f" - fix: git update-index --chmod=+x {f}"
+                    f" - fix: chmod +x {f} && git update-index --chmod=+x {f}"
                 )
         elif not os.access(ROOT / f, os.X_OK):
             findings.append(f"{f}: missing exec bit - fix: chmod +x {f}")

@@ -118,26 +118,19 @@ def push_guard() -> int:
 
 
 def mise_tasks() -> set[str] | None:
-    try:
-        proc = subprocess.run(
-            ["mise", "tasks", "--name-only"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
-    except FileNotFoundError:
-        print("lint-parity: mise tasks --name-only failed", file=sys.stderr)
+    """Task names from `[tasks]` in mise.toml, parsed in-process.
+
+    Parsed from the TOML rather than `mise tasks --name-only`: CI `checks`
+    runs without a mise binary, so shelling out to mise would fail every run.
+    """
+    tasks = _task_defs()
+    if tasks is None:
         return None
-    if proc.returncode != 0:
-        print("lint-parity: mise tasks --name-only failed", file=sys.stderr)
-        return None
-    tasks = {line.strip() for line in proc.stdout.splitlines() if line.strip()}
-    if not tasks:
+    names = {name for name in tasks if name}
+    if not names:
         print("lint-parity: empty mise task list", file=sys.stderr)
         return None
-    return tasks
+    return names
 
 
 def _task_defs() -> dict[str, object] | None:
@@ -145,7 +138,10 @@ def _task_defs() -> dict[str, object] | None:
     path = ROOT / "mise.toml"
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except OSError as exc:
+        print(f"lint-parity: cannot read mise.toml: {exc}", file=sys.stderr)
+        return None
+    except tomllib.TOMLDecodeError as exc:
         print(f"lint-parity: cannot parse mise.toml: {exc}", file=sys.stderr)
         return None
     tasks = data.get("tasks")

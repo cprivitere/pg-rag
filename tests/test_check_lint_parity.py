@@ -525,3 +525,52 @@ def test_main_missing_required_task_returns_1(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(clp, "mise_tasks", lambda: _good_tasks() - {"lint:full"})
     assert clp.main([]) == 1
     assert "required task 'lint:full'" in capsys.readouterr().out
+
+
+_GOOD_TREE_TASKS = {
+    "lint:ruff",
+    "lint:markdown-push",
+    "lint:fast",
+    "lint",
+    "lint:full",
+    "lint-all",
+    "test",
+}
+
+
+def test_mise_tasks_parses_toml_without_mise_binary(tmp_path, monkeypatch):
+    """CI has no mise binary: mise_tasks() must come from mise.toml alone."""
+    root = _good_tree(tmp_path)
+    monkeypatch.setattr(clp, "ROOT", root)
+
+    def boom(*args, **kwargs):
+        raise AssertionError("mise_tasks must not shell out")
+
+    monkeypatch.setattr(clp.subprocess, "run", boom)
+    assert clp.mise_tasks() == _GOOD_TREE_TASKS
+
+
+def test_mise_tasks_missing_file_fails_loud(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(clp, "ROOT", tmp_path)
+    assert clp.mise_tasks() is None
+    assert "cannot read mise.toml" in capsys.readouterr().err
+
+
+def test_mise_tasks_malformed_toml_fails_loud(tmp_path, monkeypatch, capsys):
+    _write(tmp_path / "mise.toml", "[tasks\nbroken\n")
+    monkeypatch.setattr(clp, "ROOT", tmp_path)
+    assert clp.mise_tasks() is None
+    assert "cannot parse mise.toml" in capsys.readouterr().err
+
+
+def test_mise_tasks_empty_tasks_fails_loud(tmp_path, monkeypatch, capsys):
+    _write(tmp_path / "mise.toml", "[tasks]\n")
+    monkeypatch.setattr(clp, "ROOT", tmp_path)
+    assert clp.mise_tasks() is None
+    assert "empty mise task list" in capsys.readouterr().err
+
+
+def test_main_missing_mise_toml_returns_2(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(clp, "ROOT", tmp_path)
+    assert clp.main([]) == 2
+    assert "cannot read mise.toml" in capsys.readouterr().err
