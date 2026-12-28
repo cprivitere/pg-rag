@@ -476,7 +476,9 @@ test (prove the source is fine) or recording a deliberate contract change
   task names + aliases, tolerating mise's trivial string-task form), `tree` (HEAD and whether the
   working tree is frozen), `liveness` (how python and node
   each classify a released pid — the platform fact reviewers kept re-measuring, and the case where the
-  two agree, not the case where they diverge), and `limits` (clone-invisible inputs:
+  two agree, not the case where they diverge; POSIX keeps the `os.kill(pid, 0)` probe, while Windows
+  reads a read-only process snapshot and never calls `os.kill(pid, 0)`, which is `CTRL_C_EVENT` and
+  would inject Ctrl+C into the shared console), and `limits` (clone-invisible inputs:
   the SQLite store, `data/wiki/.meta.json`, `data/golden` — present/tracked state spelled out per path).
 - **Change ⇒** `uv run pytest tests/test_review_facts.py`, then `uv run python scripts/review_facts.py`
   to see the sheet a review pass pastes into its shared context.
