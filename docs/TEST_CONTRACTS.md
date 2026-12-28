@@ -451,12 +451,14 @@ test (prove the source is fine) or recording a deliberate contract change
   quoting the suite counts must quote the live `N collected / M deselected / K default` from a real
   `pytest --collect-only` — parsed from any summary shape pytest prints (with a deselect count or
   without), with a *failed* collection reported as its own failure rather than as a stale count (this
-  map states the convention, not a count, so it is deliberately not in the set). **This check has an
-  offline unit test** (`test_check_docs.py`), which
+  map states the convention, not a count, so it is deliberately not in the set); and `TODO.md`
+  stays open-only (no checked boxes, no `DONE`/`CLEAR`/`COMPLETED` entry markers — git history is
+  the record). **This check has an offline unit test** (`test_check_docs.py`), which
   provisions a tmp tree and asserts the provisioned one is clean and each drift is reported — the
   pointer scan, the ownership map (including a `*`/`+` bullet, a fenced example of the convention and
   a file named twice in one block), the lint-suppression arm,
-  the task list and the count quote are all covered there — while the missing-input loudness
+  the task list, the count quote, and the TODO open-only gate (checked box / completed marker
+  rejected, open backlog accepted) are all covered there — while the missing-input loudness
   (`test_a_missing_input_is_loud_and_never_a_traceback`) and the live-tree invariant
   (`test_the_real_docs_point_only_at_live_files`) pin the gate's failure modes, not its happy path.
 - **Change ⇒** `uv run pytest tests/test_check_docs.py`, then `mise drift` (must print `0 drift`).

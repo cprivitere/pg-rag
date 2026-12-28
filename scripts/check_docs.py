@@ -550,6 +550,24 @@ def main() -> int:
             else:
                 _report("OK", f"{label} quotes the live suite counts")
 
+    # --- 11. TODO.md is open-only backlog -----------------------------------
+    # Closed work lives in git history. The backlog is `- [ ]` lines only; a
+    # checked box or a completed-entry marker means a done item leaked back in.
+    todo_path = ROOT / "TODO.md"
+    if not todo_path.exists():
+        _drift("TODO.md missing", "TODO.md")
+    else:
+        bad: list[str] = []
+        for i, line in enumerate(todo_path.read_text(encoding="utf-8").splitlines(), 1):
+            if re.match(r"^\s*[-*+]\s+\[[xX]\]", line):
+                bad.append(f"{i}: checked box")
+            elif re.match(r"^\s*[-*+]\s+(?:\*\*)?(?:DONE|CLEAR|COMPLETED)\b", line, re.IGNORECASE):
+                bad.append(f"{i}: completed marker")
+        if bad:
+            _drift("TODO.md is not open-only", "; ".join(bad[:8]))
+        else:
+            _report("OK", "TODO.md is open-only backlog")
+
     # --- Report -------------------------------------------------------------
     print(
         f"drift check: {sum(1 for t, *_ in _lines if t == 'OK')} OK, "
