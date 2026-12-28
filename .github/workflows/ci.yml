@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # Manual re-run from the Actions tab (read-only; runs the same checks).
   workflow_dispatch:
 
