@@ -162,7 +162,9 @@ test (prove the source is fine) or recording a deliberate contract change
   returns errors as strings (model self-corrects) — string tool arguments are
   parsed through `_text_arg`, which coerces non-string JSON values with
   `str` (a `{"query": 123}` payload runs as text `123` or returns the tool's
-  normal error; it never raises `AttributeError`), and it allows only single
+  normal error; it never raises `AttributeError`); `find_entities` retries an
+  FTS5 syntax-error query as a quoted literal on the same open connection
+  (keeping the optional `type` filter), and `sql_query` allows only single
   read-only SELECTs (write/PRAGMA rejected, LIMIT 200 injected, 2M-op
   progress-handler budget), and caps rows/cells/pages. `player_state
   section=stall` reports the player's OWN stall ledger only: each realized

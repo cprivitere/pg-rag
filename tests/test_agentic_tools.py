@@ -278,6 +278,23 @@ def test_find_entities_hit_miss_and_type(store):
     assert "0 results." in out
 
 
+def test_find_entities_quoted_fallback_keeps_connection_and_type(store):
+    """contract: an FTS5 syntax error falls back to the quoted-literal retry on
+    the SAME open connection and keeps the optional type filter. Closing the
+    connection before the retry used to answer operator-heavy entity queries
+    with 'Cannot operate on a closed database' instead of results."""
+    # Trailing ':' is an FTS5 syntax error; the quoted phrase 'Butter Churn:'
+    # tokenizes to the item name and must return it, not an error.
+    out = execute_tool(str(store), "find_entities", {"query": "Butter Churn:"})
+    assert "closed database" not in out
+    assert "item — Butter Churn" in out
+    # The fallback keeps the type filter: the same query restricted to recipes
+    # must not leak the item entity.
+    typed = execute_tool(str(store), "find_entities", {"query": "Butter Churn:", "type": "recipe"})
+    assert "closed database" not in typed
+    assert typed == "0 results."
+
+
 def test_get_page_exact_ambiguous_missing(store):
     out = execute_tool(str(store), "get_page", {"title": "Mycology"})
     assert "# Mycology" in out
