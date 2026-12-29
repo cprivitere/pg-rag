@@ -902,3 +902,22 @@ def test_schema_drift_state_table_recopies_on_unchanged_snapshot(tmp_path, manif
     row = conn.execute("SELECT anchor_amount, note FROM currency_estimate").fetchone()
     assert row == (1000, "kept")
     conn.close()
+
+
+def test_new_glogger_ui_tables_classified():
+    """contract: newer glogger Release schema tables that are UI-only must be
+    classified (skipped), never reported unclassified."""
+    from pgrag.agentic.glogger import SKIP_TABLES, unclassified_glogger_tables
+
+    assert "build_remembered_gear" in SKIP_TABLES
+    assert "recipe_items_hidden" in SKIP_TABLES
+    unknown = unclassified_glogger_tables(
+        {
+            "build_remembered_gear",
+            "recipe_items_hidden",
+            "stall_events",
+            "character_snapshots",
+            "character_item_snapshots",
+        }
+    )
+    assert unknown == []

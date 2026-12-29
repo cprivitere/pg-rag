@@ -399,9 +399,9 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **684 collected / 85 deselected / 599 default** (asserted by `mise drift`
+  **685 collected / 85 deselected / 600 default** (asserted by `mise drift`
   against a real collection) — the 85 being 16 data-heavy tests + the 69
-  parametrized golden cases, so the default offline run leaves **599** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **600** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over
