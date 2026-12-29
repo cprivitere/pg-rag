@@ -122,22 +122,43 @@ def test_remove_uses_worktree_branch_not_the_name_slug(tmp_path: Path, monkeypat
     branch."""
     repo = _init_repo(tmp_path)
     monkeypatch.setattr(new_worktree, "ROOT", repo)
-    # An unrelated branch with the worktree's name must survive the removal.
+    # An unrelated branch with the worktree's name must survive the removal,
+    # and an explicit --branch must not redirect the delete either — the
+    # recorded branch wins.
     assert _git(repo, "branch", "ticket").returncode == 0
+    assert _git(repo, "branch", "other").returncode == 0
     assert (
         new_worktree.main(["ticket", "--branch", "feat/ticket", "--base", "HEAD", "--no-sync"]) == 0
     )
 
-    assert new_worktree.main(["ticket", "--remove"]) == 0
+    assert new_worktree.main(["ticket", "--remove", "--branch", "other"]) == 0
     branches = _git(repo, "branch", "--list", "--format=%(refname:short)").stdout.split()
     assert "feat/ticket" not in branches
     assert "ticket" in branches
+    assert "other" in branches
 
     # A name containing `/` (slugified dir, branch keeps `/`) also resolves.
     assert new_worktree.main(["backlog/x", "--base", "HEAD", "--no-sync"]) == 0
     assert new_worktree.main(["backlog/x", "--remove"]) == 0
     branches = _git(repo, "branch", "--list", "--format=%(refname:short)").stdout.split()
     assert "backlog/x" not in branches
+
+
+def test_remove_detached_head_worktree_deletes_no_branch(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A registered detached-HEAD worktree has no branch to delete — even with
+    an explicit --branch passed, nothing is deleted."""
+    repo = _init_repo(tmp_path)
+    monkeypatch.setattr(new_worktree, "ROOT", repo)
+    assert _git(repo, "branch", "keep").returncode == 0
+    det = tmp_path / "detached"
+    assert _git(repo, "worktree", "add", "--detach", str(det), "HEAD").returncode == 0
+
+    assert new_worktree.remove("det", branch="keep", path=det) == 0
+    assert "detached HEAD" in capsys.readouterr().out
+    assert "keep" in _git(repo, "branch", "--list", "keep").stdout
+    assert not det.exists()
 
 
 def test_remove_resolves_absolute_path_with_dotdot(tmp_path: Path, monkeypatch) -> None:

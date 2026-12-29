@@ -78,9 +78,11 @@ def remove(name: str, branch: str | None = None, path: Path | None = None) -> in
     else:
         print(f"worktree: {target} (already gone)")
 
-    # Prefer the worktree's recorded branch; fall back to an explicit
-    # --branch or the name only when the worktree was already gone.
-    branch = branch or registered_branch or (name if not registered else None)
+    # The worktree's own recorded branch wins (an explicit --branch must not
+    # redirect the delete at an unrelated branch); only an already-gone
+    # worktree falls back to --branch / the name. A registered detached-HEAD
+    # worktree has no branch to delete.
+    branch = registered_branch if registered else (branch or name)
     if branch is None:
         print("branch:   (detached HEAD; no branch deleted)")
         return 0

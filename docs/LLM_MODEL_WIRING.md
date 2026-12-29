@@ -47,11 +47,13 @@ spec-decode does NOT apply); native thinking via `--reasoning-budget 4096`.
 
 - **llama.cpp build**: the GGUF carries tensors older builds lack — build
   b8838 fails to load it (`missing tensor 'blk.32.ssm_conv1d.weight'`), while
-  b13801 (Vulkan, Windows) loads it. `mise.toml` pins the `llama.cpp` tool
-  (`matching = "vulkan"`) so `mise install` supplies a current build; check
-  `llama-server --version` before blaming the model when startup fails, and
-  expect `mise llm-start` to wait for `/health` 200 (a load failure prints the
-  log tail and exits nonzero).
+  b13801 (Vulkan, Windows) loads it. `mise.toml` pins the `llama.cpp` tool for
+  Linux and Windows (`matching = "vulkan"`, `os = ["linux", "windows"]`), so
+  `mise install` supplies a current build there; on macOS no `llama-server` is
+  installed by mise (install it manually). Check `llama-server --version`
+  before blaming the model when startup fails, and expect `mise llm-start` to
+  wait for `/health` 200 (a load failure prints the log tail and exits
+  nonzero).
 
 The two lines below are a **copy for reading** of the `mise.toml [env]` pair —
 `LLM_MODEL`/`LLM_FLAGS` there are the authority; if this block and `[env]`
