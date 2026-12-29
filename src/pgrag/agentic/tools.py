@@ -320,33 +320,31 @@ def _find_entities(store_path: str, args: dict) -> str:
         conn = _conn(store_path)
     except sqlite3.Error as exc:
         return f"find_entities error: {exc}"
-    try:
+
+    def _query(match: str) -> list:
+        sql = "SELECT name, type, snippet_source FROM entity_names WHERE entity_names MATCH ?"
+        params: list = [match]
         if etype:
-            rows = conn.execute(
-                "SELECT name, type, snippet_source FROM entity_names"
-                " WHERE entity_names MATCH ? AND type = ?"
-                " ORDER BY rank LIMIT ?",
-                (query, str(etype), _ENTITIES_MAX),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT name, type, snippet_source FROM entity_names"
-                " WHERE entity_names MATCH ? ORDER BY rank LIMIT ?",
-                (query, _ENTITIES_MAX),
-            ).fetchall()
+            sql += " AND type = ?"
+            params.append(etype)
+        sql += " ORDER BY rank LIMIT ?"
+        params.append(_ENTITIES_MAX)
+        return conn.execute(sql, params).fetchall()
+
+    try:
+        rows = _query(query)
     except sqlite3.OperationalError as exc:
-        conn.close()
         if "no such table" in str(exc).lower():
+            conn.close()
             return "find_entities error: entity index not built (re-run build_sqlstore.py)."
-        # FTS5 syntax error from user query — fall back to quoted literal.
+        # FTS5 syntax error from user query — fall back to quoted literal on
+        # the SAME connection (closing it first made the retry raise
+        # ProgrammingError: Cannot operate on a closed database) and keep the
+        # type filter.
         try:
-            q2 = '"' + query.replace('"', '""') + '"'
-            rows = conn.execute(
-                "SELECT name, type, snippet_source FROM entity_names"
-                " WHERE entity_names MATCH ? ORDER BY rank LIMIT ?",
-                (q2, _ENTITIES_MAX),
-            ).fetchall()
+            rows = _query('"' + query.replace('"', '""') + '"')
         except sqlite3.Error as exc2:
+            conn.close()
             return f"find_entities error: {exc2}"
     except sqlite3.Error as exc:
         conn.close()
