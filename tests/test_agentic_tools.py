@@ -205,11 +205,12 @@ def test_sql_query_empty_and_missing_args(store):
     assert "Unknown tool" in execute_tool(str(store), "teleport", {"x": 1})
 
 
-def test_non_string_tool_args_never_raise(store):
+def test_non_string_tool_args_never_raise(store, tmp_path):
     """contract: tool args arrive as model-generated JSON; a non-string value
     is coerced to text before parsing instead of raising AttributeError out of
     execute_tool (errors are strings). A numeric query still reaches the tool
-    as its literal text ('123'); an array/object value does not crash either."""
+    as its literal text ('123'); an array/object value does not crash either.
+    Trimming applies to every field (`type`, `character`), not just queries."""
     cases = [
         ("sql_query", {"sql": 5}),
         ("find_entities", {"query": 123}),
@@ -234,6 +235,33 @@ def test_non_string_tool_args_never_raise(store):
     assert "No wiki page matching '123'." in execute_tool(str(store), "get_page", {"title": 123})
     assert "No document" in execute_tool(str(store), "corpus_get_doc", {"id": 123})
     assert "unknown section '123'" in execute_tool(str(store), "player_state", {"section": 123})
+    # Trimmed `type` reaches the filter (untrimmed ' recipe ' would miss Butter).
+    typed = execute_tool(str(store), "find_entities", {"query": "butter", "type": " recipe "})
+    assert "Butter" in typed
+    # Multi-character store: trimmed ' Second ' resolves; a non-string character
+    # still returns the normal multiple-characters error string, never a crash.
+    multi = tmp_path / "multichar.db"
+    conn = sqlite3.connect(multi)
+    conn.executescript(_SCHEMA)
+    for char in ("Tester", "Second"):
+        conn.execute(
+            "INSERT OR REPLACE INTO char_reports VALUES (?,?,?,?)",
+            (
+                char,
+                "Dreva",
+                "2026-09-14 01:45:36Z",
+                json.dumps({"Character": char, "Report": "CharacterSheet"}),
+            ),
+        )
+    conn.commit()
+    conn.close()
+    trimmed = execute_tool(
+        str(multi), "player_state", {"section": "items", "character": " Second "}
+    )
+    assert "Multiple characters" not in trimmed
+    assert "No items matching" in trimmed
+    nonstr_char = execute_tool(str(multi), "player_state", {"section": "items", "character": 5})
+    assert "Multiple characters" in nonstr_char
 
 
 def test_find_entities_hit_miss_and_type(store):
