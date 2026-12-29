@@ -458,36 +458,11 @@ def _get_page(store_path: str, args: dict) -> str:
     return f"# {row[0]}\n{text}"
 
 
-def _fts_query(query: str) -> str:
-    """FTS5 MATCH expression for a natural-language query.
-
-    Terms are OR-ranked (like the BM25 scorer this replaces: every doc holding
-    any term scores, most terms wins) with prefix matching (`term*`) so
-    inflections rank. Query-side stopwords are dropped (the index keeps every
-    token); a query made only of them keeps them rather than matching nothing.
-    Double quotes are stripped (an unbalanced quote is an FTS syntax error,
-    i.e. zero results for a well-formed ask).
-    """
-    terms = [t for t in re.findall(r"\w+", query.lower()) if t not in _QUERY_STOPWORDS]
-    if not terms:
-        terms = re.findall(r"\w+", query.lower())
-    terms = list(dict.fromkeys(terms))  # repeated words add no FTS signal
-    return " OR ".join(f'"{t}"*' for t in terms)
-
-
-# Exact-name recipe routing for corpus_search: entity-name FTS candidates
-# (then an exact whole-phrase query check) and the doc caps on routed recipes.
-# An item made by more than _MAX_PRODUCER_RECIPES recipes is a generic
-# byproduct (Empty Bottle: 400; Basic Fish Scales: 55) — skip its producer
-# mapping so such a mention does not flood the hits with unrelated recipes.
-_ENTITY_CANDIDATE_LIMIT = 200
-_ROUTED_RECIPE_LIMIT = 10
-_MAX_PRODUCER_RECIPES = 4
-
-
 # Apostrophe-like characters a model or wiki may emit in an entity name:
 # curly single quotes (U+2018-U+201B), modifier letter apostrophe (U+02BC),
 # acute accent (U+00B4), prime (U+2032) and fullwidth apostrophe (U+FF07).
+# Folded before FTS tokenization too: Python's \w treats U+02BC as a letter
+# (one unsplit term) while SQLite's unicode61 splits ASCII apostrophes.
 _APOSTROPHE_MAP = str.maketrans(
     {
         "\u2018": "'",
@@ -500,6 +475,35 @@ _APOSTROPHE_MAP = str.maketrans(
         "\uff07": "'",
     }
 )
+
+
+def _fts_query(query: str) -> str:
+    """FTS5 MATCH expression for a natural-language query.
+
+    Terms are OR-ranked (like the BM25 scorer this replaces: every doc holding
+    any term scores, most terms wins) with prefix matching (`term*`) so
+    inflections rank. Query-side stopwords are dropped (the index keeps every
+    token); a query made only of them keeps them rather than matching nothing.
+    Double quotes are stripped (an unbalanced quote is an FTS syntax error,
+    i.e. zero results for a well-formed ask). Apostrophe variants fold to
+    ASCII before tokenization so they split into the index's tokens.
+    """
+    folded = query.translate(_APOSTROPHE_MAP).lower()
+    terms = [t for t in re.findall(r"\w+", folded) if t not in _QUERY_STOPWORDS]
+    if not terms:
+        terms = re.findall(r"\w+", folded)
+    terms = list(dict.fromkeys(terms))  # repeated words add no FTS signal
+    return " OR ".join(f'"{t}"*' for t in terms)
+
+
+# Exact-name recipe routing for corpus_search: entity-name FTS candidates
+# (then an exact whole-phrase query check) and the doc caps on routed recipes.
+# An item made by more than _MAX_PRODUCER_RECIPES recipes is a generic
+# byproduct (Empty Bottle: 400; Basic Fish Scales: 55) — skip its producer
+# mapping so such a mention does not flood the hits with unrelated recipes.
+_ENTITY_CANDIDATE_LIMIT = 200
+_ROUTED_RECIPE_LIMIT = 10
+_MAX_PRODUCER_RECIPES = 4
 
 
 def _norm_text(text: str) -> str:

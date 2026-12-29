@@ -1201,7 +1201,8 @@ def _routing_store(tmp_path):
     colliding with a shorter item name ('Sugar' inside 'Sugar-Laced'), duplicate
     display names, an earlier item whose internal alias equals a later item's
     display name (the Hellfreeze case), a 4-char and a 3-char item name, a
-    typographic-apostrophe name, and an exactly-4-producer item."""
+    typographic-apostrophe name, a single-token apostrophe name (Gasu'um), and
+    an exactly-4-producer item."""
     root = tmp_path / "routing"
     cdn = root / "cdn"
     cdn.mkdir(parents=True)
@@ -1230,6 +1231,7 @@ def _routing_store(tmp_path):
                     "BestowRecipes": ["SalveRecipe"],
                 },
                 "item_115": {"Name": "Infinity Thing", "Value": 5},
+                "item_116": {"Name": "Gasu'um", "BestowRecipes": ["GasuRecipe"]},
             }
         ),
         encoding="utf-8",
@@ -1310,6 +1312,14 @@ def _routing_store(tmp_path):
         "recipe_506": {
             "Name": "Zz P 6",
             "InternalName": "SalveRecipe",
+            "Skill": "Cooking",
+            "SkillLevelReq": 1,
+            "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
+            "ResultItems": [],
+        },
+        "recipe_507": {
+            "Name": "Zz P 7",
+            "InternalName": "GasuRecipe",
             "Skill": "Cooking",
             "SkillLevelReq": 1,
             "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
@@ -1445,6 +1455,12 @@ def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(
         "\uff07",
     ):
         assert routed(f"What does Tester{apostrophe}s Charm teach?") == [505]
+
+    # A single-token apostrophe name: U+02BC is a Unicode letter to \w, so
+    # without folding in _fts_query it stays one unsplit term and never
+    # matches the indexed ASCII-apostrophe name (no candidate -> no route).
+    assert routed("What does Gasu\u02bcum teach?") == [507]
+    assert tools._fts_query("Gasu\u02bcum") == tools._fts_query("Gasu'um")
 
     # An item's internal alias, distinct from every display name, routes on
     # its own ('SecretSalveAlias' -> item_114 Salve -> recipe_506).
