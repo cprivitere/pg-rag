@@ -126,6 +126,7 @@ def _clean_tree(tmp_path: Path, **overrides: str | None) -> Path:
             "DOCUMENTS_VERSION\n" + counts + "The `mise.toml` `[tasks]` set is exactly: `demo`.\n"
         ),
         "docs/TEST_CONTRACTS.md": "DOCUMENTS_VERSION\n{id, question, type, facts\n",
+        "docs/LLM_MODEL_WIRING.md": f"current {len(goldens)}-case gate\n",
         ".omp/RULES.md": "DOCUMENTS_VERSION\n",
         ".omp/WATCHDOG.md": "{id, question, type, facts\n",
         "mise.toml": (
@@ -391,6 +392,7 @@ def test_the_ownership_parser_follows_the_convention_not_the_markup(tmp_path, mo
         (".agents/skills/evaluation/SKILL.md", "full 99-case set", "full N-case run/set"),
         ("docs/TEST_CONTRACTS.md", "full 99-case set", "full N-case run/set"),
         ("docs/LLM_MODEL_WIRING.md", "current 99-case gate", "current N-case gate"),
+        (".omp/WATCHDOG.md", "full 99-case golden run", "full N-case run/set"),
     ],
 )
 def test_stale_golden_count_anchor_is_drift(tmp_path, monkeypatch, capsys, rel, phrase, label):
@@ -445,6 +447,7 @@ def test_a_provisioned_tree_reports_no_drift(tmp_path, monkeypatch, capsys):
         (".agents/skills/evaluation/SKILL.md", "evaluation skill missing"),
         ("TODO.md", "TODO.md missing"),
         ("pyproject.toml", "pyproject long-marker description missing"),
+        ("docs/LLM_MODEL_WIRING.md", "LLM_MODEL_WIRING.md: missing"),
     ],
 )
 def test_a_missing_input_is_loud_and_never_a_traceback(

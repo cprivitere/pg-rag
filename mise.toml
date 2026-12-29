@@ -345,8 +345,9 @@ yamllint = "latest"
 markdownlint-cli2 = "latest"
 ruff = "latest"
 # llama-server for `mise llm-start`; Ornith-1.5-9B needs a recent build (b8838
-# fails to load it) — keep the Vulkan build current.
-"llama.cpp" = { version = "latest", matching = "vulkan" }
+# fails to load it) — keep the Vulkan build current (Vulkan assets are
+# published for Linux/Windows only, so macOS falls back to its plain asset).
+"llama.cpp" = { version = "latest", matching = "vulkan", os = ["linux", "windows"] }
 "github:jdx/arbitre" = "latest"
 "github:boostsecurityio/poutine" = { version = "latest", os = ["linux", "macos"] }
 "github:bretfisher/gasa" = "latest"

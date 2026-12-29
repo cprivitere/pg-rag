@@ -467,8 +467,10 @@ test (prove the source is fine) or recording a deliberate contract change
   silent skip; `DOCUMENTS_VERSION` is quoted as a symbol (never a literal) in AGENTS.md / this map /
   RULES.md / the pg-rag skill; the golden counts, `SHORT_TIER_IDS` and `GOLDEN_DIR` the evaluation
   skill/gate quote exist; every prose golden-count anchor (`all N files`, `full N-case run/set`,
-  `current N-case gate`) and pyproject's `long:` marker count quote the live golden total / long
-  tier, so adding a golden that leaves the narration stale is drift; the documented
+  `current N-case gate`) in AGENTS.md / the evaluation skill / TEST_CONTRACTS /
+  LLM_MODEL_WIRING / WATCHDOG.md and pyproject's `long:` marker count quote the live golden
+  total / long tier, so adding a golden that leaves the narration stale is drift (a missing
+  scanned doc is drift, never a silent skip); the documented
   `golden_check.py` flags are real; every skill named by
   `CANONICAL_SKILLS` **or** by the tree (a `SKILL.md` directory) is present and carries frontmatter —
   the union is deliberate, since a tree-only list cannot report a canonical skill deleted outright
@@ -559,10 +561,12 @@ test (prove the source is fine) or recording a deliberate contract change
   `new_worktree.py` creates a sibling worktree from a base ref (default
   `origin/main`), runs `uv sync` unless `--no-sync`, and prints the cut
   baseline; `--remove <name>` reverses it after the PR merges — removes the
-  registered worktree, deletes the branch (an ancestor of `origin/main` is
-  force-deleted even when the shared checkout's HEAD trails; an unmerged branch
-  is left in place with a message), never recursively deletes a path that is
-  not a registered worktree, and treats an already-gone worktree as success.
+  registered worktree, deletes the branch recorded in that worktree's porcelain
+  stanza (not a name-derived guess: a custom `--branch` or a `/` name still
+  resolves; detached HEAD deletes nothing), where an ancestor of `origin/main`
+  is force-deleted even when the shared checkout's HEAD trails and an unmerged
+  branch is left in place with a message; never recursively deletes a path that
+  is not a registered worktree, and treats an already-gone worktree as success.
 - **Change ⇒** `uv run pytest tests/test_lint_markdown_changed.py
   tests/test_check_lint_parity.py tests/test_check_exec_bit.py
   tests/test_check_commit_msg.py tests/test_todo_fold.py

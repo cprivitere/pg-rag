@@ -367,7 +367,7 @@ def main() -> int:
         total = len(golden_files)
         prose_anchors = [
             ("all N files", r"all (\d+) files"),
-            ("full N-case run/set", r"full (\d+)-case (?:run|set)"),
+            ("full N-case run/set", r"full (\d+)-case (?:\w+ )?(?:run|set)"),
             ("current N-case gate", r"current (\d+)-case gate"),
         ]
         scanned = [
@@ -375,10 +375,14 @@ def main() -> int:
             eval_skill,
             ROOT / "docs" / "TEST_CONTRACTS.md",
             ROOT / "docs" / "LLM_MODEL_WIRING.md",
+            ROOT / ".omp" / "WATCHDOG.md",
         ]
         stale_counts: list[str] = []
         for path in scanned:
             if not path.exists():
+                # A missing scanned doc is drift, never a silent skip (the
+                # gate's own invariant: missing source = loud).
+                stale_counts.append(f"{path.relative_to(ROOT)}: missing")
                 continue
             body = path.read_text(encoding="utf-8")
             for label, pattern in prose_anchors:

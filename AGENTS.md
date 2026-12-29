@@ -403,16 +403,18 @@ a review round.
   state has `git://` URLs (`git://status`, `git://diff/...`, `git://log/...`,
   `git://show/<rev>:<path>`); GitHub has the `github` tool command (`github
   --help`) plus `pr://<N>` / `issue://<N>` reader URLs (`gh` stays for what
-  the tool lacks, e.g. `gh pr merge` / `gh pr checks`). On Windows, scratch
+  the tool lacks, e.g. `gh pr merge` / `gh pr checks`). The `github` tool
+  command is harness-provided; where the shell does not expose it, `gh` and
+  `git://`/`pr://` read URLs still work. On Windows, scratch
   goes through `mktemp -d` (bare `/tmp` is unreliable in the embedded shell)
   and `unzip` is absent (use `uv run python -m zipfile -e`).
 
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **720 collected / 86 deselected / 634 default** (asserted by `mise drift`
+  **723 collected / 86 deselected / 637 default** (asserted by `mise drift`
   against a real collection) — the 86 being 16 data-heavy tests + the 70
-  parametrized golden cases, so the default offline run leaves **634** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **637** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over

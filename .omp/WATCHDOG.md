@@ -58,7 +58,7 @@ command suggestion gets the whole turn discarded.)
 - Every golden case now runs through the loop (`pgrag.agentic.eval.run_case` →
   `run_loop`); the answer quality is the only signal — there is no pre-LLM
   IR-metric harness to lean on.
-- A full 66-case golden run is a long background job (per-case cost is dominated
+- A full 70-case golden run is a long background job (per-case cost is dominated
   by the reasoning model's rounds) — never treat a foreground watch as the norm.
 - The SQLite store is built from LIVE sources by default (`build_store`'s
   `session_dir`/`glogger_db`); a test that omits tmp paths ingests real game

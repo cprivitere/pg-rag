@@ -44,17 +44,28 @@ def _resolve_path(name: str, path: Path | None) -> Path:
 
 
 def remove(name: str, branch: str | None = None, path: Path | None = None) -> int:
-    """Remove the worktree for ``name`` and delete its branch."""
+    """Remove the worktree for ``name`` and delete its branch.
+
+    The branch is read from the worktree's own porcelain stanza (``--branch``
+    was a custom name, or ``name`` contains ``/`` that ``default_path``
+    slugified), never guessed from ``name``: guessing would leave the real
+    branch behind and could delete an unrelated same-named branch."""
     target = _resolve_path(name, path)
-    branch = branch or name
     listed = _git("worktree", "list", "--porcelain")
     if listed.returncode != 0:
         sys.stderr.write(listed.stdout + listed.stderr)
         return listed.returncode
-    registered = any(
-        line.startswith("worktree ") and Path(line[len("worktree ") :]).resolve() == target
-        for line in listed.stdout.splitlines()
-    )
+    registered = False
+    registered_branch: str | None = None
+    in_block = False
+    for line in listed.stdout.splitlines():
+        if not line.strip():
+            in_block = False
+        elif line.startswith("worktree "):
+            in_block = Path(line[len("worktree ") :]).resolve() == target
+            registered = registered or in_block
+        elif in_block and line.startswith("branch refs/heads/"):
+            registered_branch = line[len("branch refs/heads/") :]
     if registered:
         removed = _git("worktree", "remove", str(target))
         if removed.returncode != 0:
@@ -67,6 +78,12 @@ def remove(name: str, branch: str | None = None, path: Path | None = None) -> in
     else:
         print(f"worktree: {target} (already gone)")
 
+    # Prefer the worktree's recorded branch; fall back to an explicit
+    # --branch or the name only when the worktree was already gone.
+    branch = branch or registered_branch or (name if not registered else None)
+    if branch is None:
+        print("branch:   (detached HEAD; no branch deleted)")
+        return 0
     if _git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode != 0:
         print(f"branch:   {branch} (not present)")
         return 0

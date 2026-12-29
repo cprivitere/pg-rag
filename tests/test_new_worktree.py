@@ -115,6 +115,31 @@ def test_remove_deletes_branch_merged_into_origin_main_when_head_trails(
     assert "open-ticket" in _git(repo, "branch", "--list", "open-ticket").stdout
 
 
+def test_remove_uses_worktree_branch_not_the_name_slug(tmp_path: Path, monkeypatch, capsys) -> None:
+    """`--remove` must delete the branch recorded for the worktree (a custom
+    --branch, or a `/` name whose dir was slugified) — guessing from `name`
+    leaves the real branch behind and could delete an unrelated same-named
+    branch."""
+    repo = _init_repo(tmp_path)
+    monkeypatch.setattr(new_worktree, "ROOT", repo)
+    # An unrelated branch with the worktree's name must survive the removal.
+    assert _git(repo, "branch", "ticket").returncode == 0
+    assert (
+        new_worktree.main(["ticket", "--branch", "feat/ticket", "--base", "HEAD", "--no-sync"]) == 0
+    )
+
+    assert new_worktree.main(["ticket", "--remove"]) == 0
+    branches = _git(repo, "branch", "--list", "--format=%(refname:short)").stdout.split()
+    assert "feat/ticket" not in branches
+    assert "ticket" in branches
+
+    # A name containing `/` (slugified dir, branch keeps `/`) also resolves.
+    assert new_worktree.main(["backlog/x", "--base", "HEAD", "--no-sync"]) == 0
+    assert new_worktree.main(["backlog/x", "--remove"]) == 0
+    branches = _git(repo, "branch", "--list", "--format=%(refname:short)").stdout.split()
+    assert "backlog/x" not in branches
+
+
 def test_remove_resolves_absolute_path_with_dotdot(tmp_path: Path, monkeypatch) -> None:
     """An absolute --path carrying `..` must still match the registered
     worktree path (both sides resolved before comparison)."""
