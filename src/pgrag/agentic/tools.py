@@ -515,8 +515,8 @@ def _routed_recipe_ids(conn: sqlite3.Connection, query: str, fts_match: str) -> 
     so answers quote raw item codes or drop ingredients entirely. Routing is
     exact-name only: an entity_names FTS candidate must appear verbatim in
     the question (whitespace/case-normalized, curly apostrophes folded,
-    word-bounded; when the candidate list saturates, every item/recipe name is
-    scanned instead). A matched item maps through its ``bestow_recipes``
+    word-bounded; when the candidate list saturates, every item/recipe display
+    name and item internal alias is scanned instead). A matched item maps through its ``bestow_recipes``
     (recipe scroll → recipes it teaches) and its ``sources`` Recipe entries
     (crafted product → recipes producing it, skipped for generic byproducts
     made by > _MAX_PRODUCER_RECIPES recipes); a recipe name (or an item name
@@ -542,9 +542,13 @@ def _routed_recipe_ids(conn: sqlite3.Connection, query: str, fts_match: str) -> 
     claimed: set[str] = set()
     mentions: list[tuple[int, str, str]] = []  # (first valid offset, type, name)
     if len(candidates) >= _ENTITY_CANDIDATE_LIMIT:
-        # Saturated candidate list: common query terms can evict an explicitly
-        # named entity, so scan every item/recipe display name instead.
+        # Saturated candidate list: common query words fill it (the live store
+        # hits the limit on ordinary questions), so scan every item/recipe
+        # display name plus item internal-name aliases instead of trusting
+        # the ranking. Display names come first so an alias never shadows a
+        # display name in `claimed`.
         pool = [("item", name) for _c, name, _i, _b in items if name]
+        pool += [("item", internal) for _c, _n, internal, _b in items if internal]
         pool += [("recipe", rname) for _r, rname, _i in recipes if rname]
     else:
         pool = [

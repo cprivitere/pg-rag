@@ -1145,6 +1145,12 @@ def _routing_store(tmp_path):
                 "item_111": {"Name": "Batch Scroll", "BestowRecipes": batch},
                 "item_112": {"Name": "Crafted Thing", "Value": 6},
                 "item_113": {"Name": "Tester's Charm", "BestowRecipes": ["CharmRecipe"]},
+                "item_114": {
+                    "Name": "Salve",
+                    "InternalName": "SecretSalveAlias",
+                    "BestowRecipes": ["SalveRecipe"],
+                },
+                "item_115": {"Name": "Infinity Thing", "Value": 5},
             }
         ),
         encoding="utf-8",
@@ -1222,6 +1228,14 @@ def _routing_store(tmp_path):
             "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
             "ResultItems": [],
         },
+        "recipe_506": {
+            "Name": "Zz P 6",
+            "InternalName": "SalveRecipe",
+            "Skill": "Cooking",
+            "SkillLevelReq": 1,
+            "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
+            "ResultItems": [],
+        },
     }
     for i in range(12):
         recipes[f"recipe_{510 + i}"] = {
@@ -1270,7 +1284,7 @@ def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(
     item's internal-name alias never shadows a later display name; the routed
     list is capped at _ROUTED_RECIPE_LIMIT; a malformed sources entry is
     ignored rather than raised; a saturated entity-candidate list falls back
-    to scanning every name."""
+    to scanning every display name and item alias."""
     import pgrag.agentic.tools as tools
 
     db = _routing_store(tmp_path)
@@ -1278,6 +1292,12 @@ def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(
     # Malformed sources.entries JSON (null) must be ignored by routing, not
     # raised — sources.entries is untrusted data and execute_tool never raises.
     conn.execute("INSERT OR REPLACE INTO sources VALUES ('item_107', 0, 'null', 'items')")
+    # JSON Infinity parses to float('inf'); int(...) raises OverflowError —
+    # routing must ignore it, not raise out of execute_tool.
+    conn.execute(
+        "INSERT OR REPLACE INTO sources VALUES ('item_115', 0,"
+        ' \'{"type": "Recipe", "recipeId": Infinity}\', \'items\')'
+    )
     conn.commit()
     conn.close()
 
@@ -1302,6 +1322,8 @@ def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(
 
     # Case/whitespace-normalized mention still matches.
     assert routed("What does   TEST    SCROLL teach?") == [500]
+    # Repeated query terms collapse to one FTS term.
+    assert tools._fts_query("butter butter") == '"butter"*'
 
     # Exact whole-phrase match: 'Sugar' must not match inside 'Sugar-Laced'.
     out2 = execute_tool(
@@ -1334,21 +1356,34 @@ def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(
     # Typographic apostrophe folds to ASCII ('Tester\u2019s Charm').
     assert routed("What does Tester\u2019s Charm teach?") == [505]
 
-    # Cap: a scroll bestowing 12 recipes routes at most _ROUTED_RECIPE_LIMIT.
-    assert routed("What does Batch Scroll teach?") == [510 + i for i in range(10)]
+    # An item's internal alias, distinct from every display name, routes on
+    # its own ('SecretSalveAlias' -> item_114 Salve -> recipe_506).
+    assert routed("What does SecretSalveAlias teach?") == [506]
 
-    # Malformed sources.entries JSON (null row inserted above) must be ignored.
+    # Cap: a scroll bestowing 12 recipes routes at most _ROUTED_RECIPE_LIMIT,
+    # globally across mentions — the later Test Scroll's 500 is excluded.
+    assert routed("What does Batch Scroll teach?") == [510 + i for i in range(10)]
+    assert routed("What does Batch Scroll and Test Scroll teach?") == [510 + i for i in range(10)]
+
+    # Malformed sources.entries JSON (null and Infinity rows inserted above)
+    # must be ignored.
     out5 = execute_tool(str(db), "corpus_search", {"query": "What is Broken Thing?", "k": 2})
     assert out5.splitlines()[0].endswith("results:")
     assert "corpus_search error:" not in out5
     assert routed("What is Broken Thing?") == []
+    out_inf = execute_tool(str(db), "corpus_search", {"query": "What is Infinity Thing?", "k": 2})
+    assert out_inf.splitlines()[0].endswith("results:")
+    assert "corpus_search error:" not in out_inf
+    assert routed("What is Infinity Thing?") == []
 
-    # Saturated entity-candidate list: falls back to scanning every name.
+    # Saturated entity-candidate list: limit 1 evicts 'Lace' (top candidate is
+    # Test Scroll), so without the full-name fallback Lace's recipe is lost.
     monkeypatch.setattr(tools, "_ENTITY_CANDIDATE_LIMIT", 1)
     out_fb = execute_tool(
-        str(db), "corpus_search", {"query": "What does Test Scroll teach?", "k": 1}
+        str(db), "corpus_search", {"query": "What does Test Scroll and Lace teach?", "k": 2}
     )
-    assert _recipe_hits(out_fb) == ["recipe_500"]
+    assert _recipe_hits(out_fb)[:2] == ["recipe_500", "recipe_503"]
+    assert routed("What does Test Scroll and Lace teach?") == [500, 503]
 
 
 def test_corpus_search_failures_are_error_strings(tmp_path):

@@ -125,8 +125,9 @@ test (prove the source is fine) or recording a deliberate contract change
   stamped with `DOCUMENTS_VERSION` (`documents_version`) — no intermediate artifact, no staleness refusal.
   `corpus_search` is one FTS5 query (`bm25()`-ranked, OR-terms with prefix
   matching, repeated terms deduped) plus exact-name recipe routing: item/recipe
-  names from `entity_names` — or every name when the candidate list saturates
-  at `_ENTITY_CANDIDATE_LIMIT` — that appear verbatim in the query
+  names from `entity_names` — or every item/recipe display name and item
+  internal alias when the candidate list saturates at
+  `_ENTITY_CANDIDATE_LIMIT` — that appear verbatim in the query
   (whitespace/case-normalized, curly apostrophes folded, word-bounded —
   `Sugar` does not match inside `Sugar-Laced`; names shorter than 4 chars
   never match) map to their per-recipe docs (recipe scroll `bestow_recipes`,
