@@ -1,0 +1,10 @@
+#!/bin/sh
+# Commit-msg: warn on missing conventional prefix (never blocks).
+if [ "${PG_SKIP_HOOKS:-0}" = "1" ]; then
+    exit 0
+fi
+if ! command -v uv >/dev/null 2>&1; then
+    echo "[commit-msg] uv not found — skipping prefix check" >&2
+    exit 0
+fi
+uv run --no-sync python scripts/check_commit_msg.py "$1" || exit 0
