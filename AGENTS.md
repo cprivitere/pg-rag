@@ -232,70 +232,128 @@ Terms: `GLOSSARY.md`. Loop rationale: `docs/adr/0001-software-factory-loop.md`.
 
 **`/skill:frozen-review` is this repo's review call** — a user-level skill
 (`~/.agents/skills/frozen-review/SKILL.md`, the agents-standard root, shared with
-the sibling glogger repo) that owns the whole loop: the freeze invariant, the
-target grammar, facts-once, the three intake categories, the report contract and
-the closing rule. It takes its target from an argument when given one (a tag
-freezes the range that starts after it, a SHA that single commit, `worktree` the
-working tree) and otherwise derives it from this repo's `review-last` marker (else the
-newest `review-pass*` tag, else the newest `v*` release — see the skill), so a fix
-batch is reviewed by invoking it again with no argument: the delta since the last
-pass, the working tree when the tree is dirty, and nothing at all
-this protocol (`.omp/commands/frozen.md`) is retired; the pass history lives in git
-(`git show <review-passN>:docs/REVIEW.md` for the retired record; skills are
-discovered at startup, so a freshly written skill answers `Unknown skill` until a restart).
+the sibling glogger repo) that owns the loop mechanics: freeze invariant, target
+grammar, facts-once, intake categories, report contract, and closing rule. This
+section is the repo's review contract (stages, risk classes, gates, checklist);
+load it for every review pass. Reviewer judgement rules follow this section.
+
+**Strict loop invariant:** merge-ready means `A → B (full) → Red-team → Closeout`,
+or `A → B (one reviewer) → Closeout` for a small-ticket lane PR, all passed on
+the same frozen HEAD with no non-doc commits between. Every behavior/non-doc
+commit restarts at A. A docs-only commit (`*.md` files only) or a comment-only
+commit inside code files (diff only comments/doc comments; no executable tokens,
+attributes, or signatures changed) does not restart. `B-delta` is an optional
+quick check that a fix landed; it never replaces a full B pass on the complete
+frozen range.
 
 - **Freeze the target, and never mix revisions.** The diff handed to a reviewer
-  and the files it reads must be the same revision. A checkout that is merely
-  ahead of the frozen tag is answered with `git worktree add ../review-<tag>
-  <tag>`, which puts every reviewer (and every path they execute) at that SHA
-  with the main checkout untouched — never review `origin/HEAD...main` unless it
-  resolves to the same commit.
-- **Measure the facts once, in the parent, and paste them into every brief.** The
-  row is `uv run python scripts/review_facts.py` (~4 s warm; `--no-gates` for
-  ~1.6 s, `--json` for machines). The sheet carries the suite *counts*, the
-  `ruff` / `mise drift` / `mise compliance` verdicts, the task set, the freeze
-  state, the platform's liveness answer and clone-invisible inputs — deliberately **not** the suite
-  verdict, which the one runner measures once on the frozen SHA (`uv run pytest`)
-  and reports alongside the sheet. A red row is a fact to report once, not a per-file finding, and no slice
-  re-derives a row.
+  and the files it reads must be the same revision. Stage B freezes the full
+  pushed PR range `<merge-base(main, HEAD)>..HEAD` (base `main`, PR-style) —
+  never a marker-delta for readiness. For committed-range review, use a worktree
+  at the frozen SHA (`git worktree add ../review-<sha> <sha>`) so reviewers and
+  every path they execute see that revision; never review `origin/HEAD...main`
+  unless it resolves to the same commit.
+- **Measure the facts once, in the parent, and paste them into every brief.**
+  `uv run python scripts/review_facts.py` (~4 s warm; `--no-gates` ~1.6 s;
+  `--json` for machines). Carries suite *counts* (not verdict), `ruff` /
+  `mise drift` / `mise compliance` verdicts, task set, freeze state, platform
+  liveness, clone-invisible inputs. The suite verdict is the runner's job on the
+  frozen SHA (`uv run pytest`); CI never runs on the frozen SHA and never runs
+  goldens. A red row is a fact to report once; no slice re-derives a row.
 - **Intake is three categories.** (1) behaviour nobody intended, (2) a claim the
   code or its docs make that the code does not honour, (3) a gate whose
   documentation is stronger than its check. Anything else is out of scope: say so
-  in the request. `TODO.md` is the accepted backlog under the open-only backlog rule
-  (`- [ ]` entries with Effort/Impact/Suspects only; no `[x]`, no completed-entry
-  narration — git history is the record). Never re-raise those items, and do not
-  widen scope to untouched files except where one makes a claim about a file that
-  changed. Capture vs curation: drop raw `- [ ] ...` bullets in local
-  `.scratch/inbox/*.md` (gitignored); curate by running `mise run todo:fold`
-  (dedupes/prunes, appends under a dated `### Folded YYYY-MM-DD` heading,
-  idempotent) or by editing `TODO.md` directly. Keep entries open-only.
-- **Report to the fixed contract.** Severity (critical / high / medium / low /
-  nit) · `file:line` · the defect · evidence (an exact quote or command output) ·
-  the fix · `verified` or `[INFERENCE]`; then one verdict — **ship** /
-  **ship-with-fixes** / **blocked** — an explicit fix-now vs backlog split
-  (fix-now = a defect in code this range changed), and what could not be verified
-  and why.
-- **Close-out needs the suite green on the frozen SHA.** A pass closes the review
-  when it returns 0 critical, 0 high and 0 fix-now mediums in the changed code
-  **and** the runner's suite verdict is green on that revision — the numeric rule
-  alone would close a pass whose suite never ran on the frozen revision. CI
-  (`.github/workflows/ci.yml`) runs the same gates on push/PR, but never on the
-  frozen SHA and never the goldens, so a red suite is still a **blocked** pass,
-  not a finding. Everything else
-  is backlog, i.e. ordinary work; at most one further verification-only pass is
-- **Fan out by risk tier, at most 8 concurrent agents.** Changed *logic* (deep,
-  and allowed to run code paths — both highs of the third pass came from an agent
-  executing the path rather than reading it), wiring/config (`mise.toml`, hooks,
-  gates), docs/data (one batched agent, or leave it to `mise drift`). Eight is a
-  round's budget, not a host ceiling: beyond it the host parks agents mid-flight,
-  and a parked agent must be revived one message at a time. The parent is the only
-  runner.
-- **The pass moves its own marker** to the revision it reviewed: `git tag -f -a review-last -m "<verdict>: <n> findings, <n> fix-now" <reviewed-sha>`.
-  One floating tag — no counter, no sort. It is local bookkeeping and is never pushed; the next pass
-  derives its base from it, never from `<target>^`, which resolves the previous
-  *fix* tag and silently shrinks a verification pass to its last commit.
-- **Interrupt resume.** On a killed run ("you died", eval loss): check `proc://`
-  plus the agent list, resume missing slices only, never redo finished work.
+  in the request. `TODO.md` is the accepted backlog (open-only). Never re-raise
+  backlog items; do not widen scope to untouched files except where one makes a
+  claim about a changed file.
+- **Report to the fixed contract.** Severity (critical/high/medium/low/nit) ·
+  `file:line` · defect · evidence (exact quote or command output) · fix ·
+  `verified` or `[INFERENCE]`; then one verdict — **ship** / **ship-with-fixes**
+  / **blocked** — an explicit fix-now vs backlog split (fix-now = a defect in code
+  this range changed), and what could not be verified and why.
+- **Close-out needs the suite green on the frozen SHA.** A pass closes when it
+  returns 0 critical, 0 high, 0 fix-now mediums in changed code **and** the
+  runner's suite verdict is green on that revision. Everything else is backlog.
+  At most one further verification-only pass.
+- **Fan out by risk tier, at most 8 concurrent agents.** Tier by what can go
+  wrong, not by directory: changed logic (deep, may run code paths), wiring/config
+  (`mise.toml`, hooks, gates, CI), docs/data (one batched agent, or leave to
+  `mise drift`). One runner, the parent. A delta touching a parse→store→query
+  path gets one reviewer owning the whole chain end to end.
+- **Interrupt resume.** On a killed run: check `proc://` plus agent list, resume
+  missing slices only, never redo finished work.
+
+### Risk classes (small-ticket lane)
+
+Risk classes (any touched path in class => not small-ticket): store/schema/ingest
+(`src/pgrag/agentic/store.py`, `glogger.py`, `session.py`, `build_sqlstore.py`,
+`scripts/build_sqlstore.py`, `scripts/sync_glogger.py`), retrieval/agentic loop
+(`src/pgrag/agentic/loop.py`, `tools.py`, `eval.py`), document/corpus build
+(`src/pgrag/documents/`, `scripts/build_sqlstore.py`), CI/gates/release/workflows
+(`.github/workflows/`, `scripts/check_*`, `mise.toml`, `.githooks/`),
+compliance/constraint (`scripts/check_constraints.py`, `docs/research/pg-rag-game-interaction-limits.md`).
+
+Small-ticket lane: one ticket PR, frozen diff ≤500 changed lines (added+deleted,
+binary excluded), and no risk class touched. Lane = `A + B (one reviewer total) + Closeout`;
+Red-team skipped. Everything else keeps the full loop. Record lane choice in the
+PR/report from the frozen diff.
+
+### Review stage order (cheapest gate first)
+
+- **A. Local gates (free, on branch).** `mise run lint:fast` for fast iteration;
+  `mise run lint:full` (lint + compliance + pytest) before push/PR readiness.
+  Exit: gates green, no unreviewed diff.
+- **B. Frozen review (free, deep).** Parent freezes full pushed range
+  `<merge-base(main, HEAD)>..HEAD` (or working tree if dirty), pastes facts once,
+  dispatches read-only reviewers by risk tier. Fix batches are receipt-first:
+  state sweep receipt per finding (pattern + hit count), rerun A gates; B-delta
+  may confirm the fix but next readiness pass is a full B on the complete frozen
+  range. A fix batch with no sweep receipt goes back to the author.
+- **Red-team.** Adversarial break-it pass (pre-push of frozen revision, never
+  after Closeout starts). Fresh reviewer with break-it brief over frozen range +
+  fact rows; demand 0 critical / 0 high / 0 fix-now mediums with file:line
+  evidence. Findings above bar => one work/fix batch, then restart at A.
+- **Closeout.** Final verification (post-push/PR). Fresh reviewer(s) over final
+  range: (a) verify every prior fix holds line by line, (b) fresh chain-owning
+  sweep for new/unintended behavior in final range. Behavior fixes require
+  executed mutant evidence (pre-fix failure output cited), not read-through
+  alone. Entry: A + full B + Red-team clean on same frozen pre-push HEAD
+  (small-ticket lane: A + one-reviewer B clean).
+
+Closeout ledger: match every finding against the posted PR ledger before touching
+code (`Fixed` / `Backlog+inbox` / `Backlog+TODO` / `Refuted` with evidence).
+Accepted non-blocking follow-ups get an Inbox capture or TODO entry, never PR-body
+only. Docs-only/comment-only deltas do not restart the loop.
+
+## Pre-commit self-review (move findings left)
+
+Run against your own diff before every commit; a finding caught here never costs
+a review round.
+
+- **Swallowed errors.** `grep -n "except" / "pass"` on touched Python files:
+  every swallowed exception needs a one-line justification or must propagate/log.
+  Tool errors returned to the model as strings are intentional (per convention);
+  silent `except: pass` is not.
+- **Source vs test.** If a test fails without a contract change, fix source not
+  test. If you changed an assertion, state the new contract and run sibling suite.
+- **Doc claims.** If diff changes behavior, grep docs/skills/AGENTS for the old
+  claim and update in same commit. Renaming/removing a field/function/task/flag
+  greps docs for the old name in the same commit.
+- **New scripts need exec bit.** `chmod +x` scripts and `.githooks/*`; on Windows
+  verify git stage mode is 100755 (`git ls-files --stage -- <file>`).
+- **Fix the class, not the instance.** When fixing a defect of class X in
+  function F, grep F for every other X before calling done. State sweep receipt
+  (pattern + hit count) in commit body.
+- **Twin paths / sibling arms.** A bug in one match/dispatch arm or one
+  parse→store path gets the sibling arms checked for the same shape.
+- **SQL / schema safety.** New SQL stays read-only in agentic tools; new source
+  tables are classified in glogger ingest (mirrored or explicitly skipped).
+- **No build artifacts / no live data writes.** Never hand-edit store rows,
+  `wiki_parsed.json`, or real `data/wiki/.meta.json`; change generator/builder.
+- **Subagent green is a claim.** Never relay a subagent's gate/test green without
+  rerunning the exact command yourself.
+- **Full output on failure.** `tail`/`head` only on exit 0; any nonzero exit gets
+  complete output before triage.
 
 ## Code Conventions & Common Patterns
 
