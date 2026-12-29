@@ -6,7 +6,7 @@ description: Regression-triage and test discipline for pg-rag — how to decide 
 # testing — regression triage & test discipline
 
 **701 collected / 86 deselected / 615 default** (the
-default `not slow` marker deselects 85: 16 data-heavy tests + the 69
+default `not slow` marker deselects 86: 16 data-heavy tests + the 70
 parametrized golden cases; one POSIX-only port-owner case skips on Windows) —
 collection. Everything is
 offline — the golden gate is the only suite that needs a server, and only the

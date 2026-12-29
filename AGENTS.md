@@ -476,7 +476,7 @@ a review round.
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
   **701 collected / 86 deselected / 615 default** (asserted by `mise drift`
-  against a real collection) — the 85 being 16 data-heavy tests + the 69
+  against a real collection) — the 86 being 16 data-heavy tests + the 70
   parametrized golden cases, so the default offline run leaves **615** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.

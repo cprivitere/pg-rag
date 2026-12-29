@@ -475,23 +475,26 @@ def _norm_text(text: str) -> str:
     return " ".join((text or "").lower().split())
 
 
-def _name_in_query(name: str, qnorm: str) -> bool:
-    """True when normalized ``name`` appears as a whole phrase in ``qnorm``.
+def _name_match_offset(name: str, qnorm: str) -> int:
+    """Offset of ``name`` as a whole phrase in ``qnorm``, or -1.
 
-    Hyphen counts as a word character, so the item 'Sugar' does not match
-    inside 'Sugar-Laced'. A match must not touch an alphanumeric either side.
+    Names shorter than 4 characters never match. Hyphen counts as a word
+    character, so the item 'Sugar' does not match inside 'Sugar-Laced'; a
+    match must not touch an alphanumeric on either side. Returns the first
+    *valid* occurrence (earlier rejected hits are skipped) so mention order
+    follows the question's first real mention.
     """
     if len(name) < 4:
-        return False
+        return -1
     start = 0
     while True:
         i = qnorm.find(name, start)
         if i < 0:
-            return False
+            return -1
         before = qnorm[i - 1] if i > 0 else " "
         after = qnorm[i + len(name)] if i + len(name) < len(qnorm) else " "
         if not (before.isalnum() or before == "-") and not (after.isalnum() or after == "-"):
-            return True
+            return i
         start = i + 1
 
 
@@ -523,16 +526,19 @@ def _routed_recipe_ids(conn: sqlite3.Connection, query: str, fts_match: str) -> 
     except sqlite3.Error:
         return []
     claimed: set[str] = set()
-    mentions: list[tuple[int, str, str]] = []  # (first char offset, type, name)
+    mentions: list[tuple[int, str, str]] = []  # (first valid offset, type, name)
     for name, etype in candidates:
         if etype not in ("item", "recipe") or not name:
             continue
         norm = _norm_text(str(name))
         key = f"{etype}:{norm}"
-        if key in claimed or not _name_in_query(norm, qnorm):
+        if key in claimed:
+            continue
+        pos = _name_match_offset(norm, qnorm)
+        if pos < 0:
             continue
         claimed.add(key)
-        mentions.append((qnorm.find(norm), etype, str(name)))
+        mentions.append((pos, etype, str(name)))
     if not mentions:
         return []
     mentions.sort(key=lambda m: (m[0], -len(m[2])))
@@ -552,8 +558,12 @@ def _routed_recipe_ids(conn: sqlite3.Connection, query: str, fts_match: str) -> 
         if internal:
             by_internal.setdefault(str(internal).strip(), []).append(rid)
     items_by_norm: dict[str, tuple] = {}
-    for code, name, internal, bestow in items:
+    for code, name, _internal, bestow in items:
         items_by_norm.setdefault(_norm_text(name), (code, name, bestow))
+    # Internal-name aliases only fill gaps: an earlier item's internal name
+    # must not shadow a later item's display name (Hellfreeze Ointment's
+    # internal 'Hellfreeze' vs the item named 'Hellfreeze').
+    for code, name, internal, bestow in items:
         if internal:
             items_by_norm.setdefault(_norm_text(str(internal)), (code, name, bestow))
     matched_codes = [
@@ -574,10 +584,15 @@ def _routed_recipe_ids(conn: sqlite3.Connection, query: str, fts_match: str) -> 
                 code = int(key.removeprefix("item_"))
                 try:
                     entry = json.loads(entries or "{}")
-                except ValueError:
+                except (TypeError, ValueError):
                     continue
-                if entry.get("type") == "Recipe" and entry.get("recipeId"):
-                    producers.setdefault(code, []).append(int(entry["recipeId"]))
+                if not isinstance(entry, dict) or entry.get("type") != "Recipe":
+                    continue
+                try:
+                    recipe_id = int(entry.get("recipeId"))
+                except (TypeError, ValueError):
+                    continue
+                producers.setdefault(code, []).append(recipe_id)
         except sqlite3.Error:
             producers = {}
     ids: list[int] = []

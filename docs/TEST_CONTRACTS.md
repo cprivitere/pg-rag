@@ -118,18 +118,22 @@ test (prove the source is fine) or recording a deliberate contract change
 - **Source**: `src/pgrag/agentic/store.py` (`_ingest_documents`, the
   `documents` table + `documents_fts` external-content FTS5 index),
   `src/pgrag/agentic/tools.py` (`_corpus_search`, `_fts_query`,
-  `_QUERY_STOPWORDS`, `_TOOL_FILTER_TABLES`)
+  `_QUERY_STOPWORDS`, `_TOOL_FILTER_TABLES`, `_routed_recipe_ids`,
+  `_name_match_offset`)
 - **Contracts**: the store build runs `build_documents(db)` in-process and
   inserts every doc (`id, type, text, source, tbl, name, keywords, parent_id`)
   stamped with `DOCUMENTS_VERSION` (`documents_version`) — no intermediate artifact, no staleness refusal.
   `corpus_search` is one FTS5 query (`bm25()`-ranked, OR-terms with prefix
   matching) plus exact-name recipe routing: entity names from `entity_names`
   that appear verbatim in the query (whitespace/case-normalized, word-bounded
-  — `Sugar` does not match inside `Sugar-Laced`) map to their per-recipe docs
-  (recipe scroll `bestow_recipes`, item `sources` Recipe entries, or a
-  same-name recipe) and those `recipe_<id>` docs are listed first, capped at
-  `_ROUTED_RECIPE_LIMIT` and deduped against the FTS hits — the bm25 hits are
-  never displaced, only led. That routing is what puts the v26 recipe docs
+  — `Sugar` does not match inside `Sugar-Laced`; names shorter than 4 chars
+  never match) map to their per-recipe docs (recipe scroll `bestow_recipes`,
+  item `sources` Recipe entries — skipped when the item is a generic byproduct
+  made by more than `_MAX_PRODUCER_RECIPES` recipes — or a same-name recipe;
+  internal-name aliases never override display names) and those `recipe_<id>`
+  docs are listed first, ordered by each entity's first valid mention, capped
+  at `_ROUTED_RECIPE_LIMIT` and deduped against the FTS hits — the bm25 hits
+  are never displaced, only led. That routing is what puts the v26 recipe docs
   (ingredient names + `Item codes (…)`) into a multi-item question's seed
   instead of only family-level wiki rows. The hit line keeps its shape
   (`id | name (table) | snippet`, capped at `_SEARCH_SNIPPET`);

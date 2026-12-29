@@ -1118,14 +1118,16 @@ def test_corpus_search_tokenizer_and_empty(store):
 
 def _routing_store(tmp_path):
     """Tiny store for exact-name recipe routing: a scroll item bestowing a
-    recipe, a product item, and a hyphenated name that collides with a shorter
-    item name ('Sugar' inside 'Sugar-Laced')."""
+    recipe, a product item, a hyphenated name colliding with a shorter item
+    name ('Sugar' inside 'Sugar-Laced'), and an earlier item whose internal
+    alias equals a later item's display name (the Hellfreeze case)."""
     root = tmp_path / "routing"
     cdn = root / "cdn"
     cdn.mkdir(parents=True)
     (cdn / "items.json").write_text(
         json.dumps(
             {
+                "item_99": {"Name": "Ointment", "InternalName": "Crafted Thing"},
                 "item_100": {"Name": "Test Scroll", "BestowRecipes": ["TestRecipe"]},
                 "item_101": {"Name": "Test Ingredient", "Value": 5},
                 "item_102": {"Name": "Test Product", "Value": 50},
@@ -1133,6 +1135,7 @@ def _routing_store(tmp_path):
                 "item_104": {"Name": "Sugar-Laced Apple", "BestowRecipes": ["SugarAppleRecipe"]},
                 "item_105": {"Name": "Byproduct Thing", "Value": 1},
                 "item_106": {"Name": "Crafted Thing", "Value": 2},
+                "item_107": {"Name": "Broken Thing", "Value": 3},
             }
         ),
         encoding="utf-8",
@@ -1140,11 +1143,14 @@ def _routing_store(tmp_path):
     (cdn / "sources_items.json").write_text(
         json.dumps(
             {
-                # A generic byproduct made by 5 recipes (> _MAX_PRODUCER_RECIPES):
-                # must not route producer docs. A normal crafted item (1 recipe) does.
+                # A generic byproduct made by 5 distinct recipes
+                # (> _MAX_PRODUCER_RECIPES) must not route producer docs.
                 "item_105": {
-                    "entries": [{"type": "Recipe", "recipeId": 500}] * 5,
+                    "entries": [
+                        {"type": "Recipe", "recipeId": rid} for rid in (500, 503, 504, 505, 506)
+                    ],
                 },
+                # A normal crafted item (1 recipe) routes it.
                 "item_106": {"entries": [{"type": "Recipe", "recipeId": 502}]},
             }
         ),
@@ -1192,44 +1198,74 @@ def _routing_store(tmp_path):
     return db
 
 
+def _recipe_hits(out: str) -> list[str]:
+    """Recipe doc ids in hit order (a hit line is `- recipe_<id> | name ...`)."""
+    return [
+        line[2:].split(" | ", 1)[0]
+        for line in out.splitlines()
+        if line.startswith("- recipe_") and " | " in line
+    ]
+
+
 def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(tmp_path, _isolated_wiki_cache):
     """contract: a question naming recipe scrolls/items gets each named
     entity's per-recipe docs listed FIRST (ingredient names + the v26
     'Item codes (…)' line), with the bm25 hits kept behind them — family-level
     FTS rows alone never carried the per-recipe docs, so answers quoted raw
-    item codes. Exact whole-phrase match only ('Sugar' must not match inside
-    'Sugar-Laced'), and a generic byproduct made by more than
-    _MAX_PRODUCER_RECIPES recipes does not route its producers."""
+    item codes. Routing is isolated per mechanism: a scroll-only question
+    routes only through bestow_recipes; exact whole-phrase match only ('Sugar'
+    must not match inside 'Sugar-Laced'); order follows each entity's first
+    valid mention; a generic byproduct made by more than
+    _MAX_PRODUCER_RECIPES recipes does not route its producers; an earlier
+    item's internal-name alias never shadows a later item's display name; a
+    malformed sources entry is ignored rather than raised."""
     db = _routing_store(tmp_path)
-    out = execute_tool(
-        str(db),
-        "corpus_search",
-        {"query": "What does Test Scroll teach and what are the Test Product ingredients?", "k": 2},
-    )
-    lines = out.splitlines()
-    assert lines[0].endswith("results:")
-    assert lines[1].startswith("- recipe_500 | Test Product (recipes) | ")
+    conn = sqlite3.connect(db)
+    # Malformed sources.entries JSON (null) must be ignored by routing, not
+    # raised — sources.entries is untrusted data and execute_tool never raises.
+    conn.execute("INSERT OR REPLACE INTO sources VALUES ('item_107', 0, 'null', 'items')")
+    conn.commit()
+    conn.close()
+
+    # Scroll-only question: routes ONLY via bestow_recipes (no product named).
+    out = execute_tool(str(db), "corpus_search", {"query": "What does Test Scroll teach?", "k": 2})
+    assert out.splitlines()[0].endswith("results:")
+    assert out.splitlines()[1].startswith("- recipe_500 | Test Product (recipes) | ")
     assert "Test Ingredient x2" in out
     assert "Item codes (ingredients: 101; results: 102)." in out
     assert out.count("- recipe_500 |") == 1  # deduped against the bm25 hits
 
+    # Exact whole-phrase match: 'Sugar' must not match inside 'Sugar-Laced'.
     out2 = execute_tool(
         str(db), "corpus_search", {"query": "What does Sugar-Laced Apple need?", "k": 2}
     )
-    lines2 = out2.splitlines()
-    assert lines2[1].startswith("- recipe_501 | Sugar-Laced Apple (recipes) | ")
+    assert _recipe_hits(out2) == ["recipe_501"]
     assert "Item codes (ingredients: 103; results: 104)." in out2
-    assert "recipe_502" not in out2  # 'Sugar' does not match inside 'Sugar-Laced'
 
-    # Producer routing: a normal crafted product (1 source recipe) routes its
-    # recipe; a generic byproduct made by > _MAX_PRODUCER_RECIPES does not.
+    # Mention order follows the first VALID offset: 'Sugar' only matches at the
+    # standalone mention, after 'Test Scroll', not inside 'Sugar-Laced'.
     out3 = execute_tool(
         str(db),
         "corpus_search",
-        {"query": "What produces Byproduct Thing and Crafted Thing?", "k": 2},
+        {"query": "Compare Sugar-Laced Apple and Test Scroll and Sugar.", "k": 2},
     )
-    assert out3.splitlines()[1].startswith("- recipe_502 | Gloop (recipes) | ")
-    assert "recipe_500" not in out3
+    assert _recipe_hits(out3)[:3] == ["recipe_501", "recipe_500", "recipe_502"]
+
+    # Producer routing: a normal crafted product (1 source recipe) routes its
+    # recipe; a generic byproduct made by > _MAX_PRODUCER_RECIPES recipes does
+    # not; 'Crafted Thing' resolves to its display-name item, not item_99's
+    # internal alias.
+    out4 = execute_tool(
+        str(db),
+        "corpus_search",
+        {"query": "What is Byproduct Thing and Crafted Thing?", "k": 2},
+    )
+    assert _recipe_hits(out4) == ["recipe_502"]
+
+    # Malformed sources.entries JSON (null row inserted above) must be ignored.
+    out5 = execute_tool(str(db), "corpus_search", {"query": "What is Broken Thing?", "k": 2})
+    assert out5.splitlines()[0].endswith("results:")
+    assert "corpus_search error:" not in out5
 
 
 def test_corpus_search_failures_are_error_strings(tmp_path):
