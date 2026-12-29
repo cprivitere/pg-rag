@@ -518,7 +518,7 @@ test (prove the source is fine) or recording a deliberate contract change
   into `TODO.md` under a dated `### Folded YYYY-MM-DD` heading (deduped by
   normalized text, inbox bullets pruned after fold/when already tracked),
   idempotent no-op when nothing changes, supports `--dry-run` and optional
-  `--pr` docs-only PR creation. `--done <text>` deletes a uniquely matching
+  `--pr` docs-only PR creation (worktree-safe: does not switch the current checkout). `--done <text>` deletes a uniquely matching
   TODO entry by title/substring (errors on 0 or >1 matches).
   `setup_hooks.py` installs/verifies tracked `.githooks/` by setting
   `core.hooksPath=.githooks` (idempotent) and failing when expected hook
