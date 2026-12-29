@@ -159,7 +159,10 @@ test (prove the source is fine) or recording a deliberate contract change
 - **Contracts**: the six tools (`sql_query, find_entities, get_page,
   corpus_search, corpus_get_doc, player_state`) and the `AVAILABLE_TOOLS` string (`corpus_get_doc`
   reassembles a chunked parent: chunk id or parent id → parent + chunks); `execute_tool`
-  returns errors as strings (model self-corrects) — and it allows only single
+  returns errors as strings (model self-corrects) — string tool arguments are
+  parsed through `_text_arg`, which coerces non-string JSON values with
+  `str` (a `{"query": 123}` payload runs as text `123` or returns the tool's
+  normal error; it never raises `AttributeError`), and it allows only single
   read-only SELECTs (write/PRAGMA rejected, LIMIT 200 injected, 2M-op
   progress-handler budget), and caps rows/cells/pages. `player_state
   section=stall` reports the player's OWN stall ledger only: each realized

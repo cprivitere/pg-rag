@@ -246,8 +246,23 @@ def _limit_wrapped(sql: str) -> str:
     return sql.rstrip().rstrip(";") + f" LIMIT {_DEFAULT_LIMIT}"
 
 
+def _text_arg(args: dict, key: str, default: str = "") -> str:
+    """Trimmed string value of ``args[key]``; ``default`` when absent or empty.
+
+    Non-string values (``{"query": 123}``, a list, an object) are coerced with
+    ``str``: tool arguments come from model-generated JSON, and a raw
+    ``AttributeError`` from ``.strip()`` would escape ``execute_tool`` and
+    break the "tool errors are strings" contract.
+    """
+    value = args.get(key)
+    if value is None:
+        return default
+    text = value if isinstance(value, str) else str(value)
+    return text.strip() or default
+
+
 def _sql_query(store_path: str, args: dict) -> str:
-    sql = (args.get("sql") or "").strip()
+    sql = _text_arg(args, "sql")
     if not sql:
         return "sql_query error: missing required argument 'sql'."
     if _FORBIDDEN_RE.match(sql):
@@ -297,10 +312,10 @@ def _sql_query(store_path: str, args: dict) -> str:
 
 
 def _find_entities(store_path: str, args: dict) -> str:
-    query = (args.get("query") or "").strip()
+    query = _text_arg(args, "query")
     if not query:
         return "find_entities error: missing required argument 'query'."
-    etype = args.get("type")
+    etype = _text_arg(args, "type") or None
     try:
         conn = _conn(store_path)
     except sqlite3.Error as exc:
@@ -410,7 +425,7 @@ def _strip_wiki_markup(text: str, title: str = "") -> str:
 
 
 def _get_page(store_path: str, args: dict) -> str:
-    title = (args.get("title") or "").strip()
+    title = _text_arg(args, "title")
     if not title:
         return "get_page error: missing required argument 'title'."
     try:
@@ -647,7 +662,7 @@ def _routed_recipe_ids(conn: sqlite3.Connection, query: str, fts_match: str) -> 
 
 
 def _corpus_search(store_path: str, args: dict, corpus: str = "full") -> str:
-    query = (args.get("query") or "").strip()
+    query = _text_arg(args, "query")
     if not query:
         return "corpus_search error: missing required argument 'query'."
     try:
@@ -715,7 +730,7 @@ def _corpus_get_doc(store_path: str, args: dict) -> str:
     spending extra corpus_search rounds. Errors are strings (execute_tool never
     raises). Output goes through the loop's _cap path via the caller.
     """
-    doc_id = (args.get("id") or "").strip()
+    doc_id = _text_arg(args, "id")
     if not doc_id:
         return "corpus_get_doc error: missing required argument 'id'."
     try:
@@ -1379,8 +1394,8 @@ def _stall_inventory_text(conn: sqlite3.Connection, item_likes: list[str]) -> st
 
 
 def _player_state(store_path: str, args: dict) -> str:
-    section = (args.get("section") or "summary").strip().lower()
-    query = args.get("query")
+    section = _text_arg(args, "section", "summary").lower()
+    query = _text_arg(args, "query")
     try:
         conn = _conn(store_path)
     except sqlite3.Error as exc:
@@ -1399,7 +1414,7 @@ def _player_state(store_path: str, args: dict) -> str:
         conn.close()
         return "No session data in store."
     if len(chars) > 1:
-        wanted = args.get("character")
+        wanted = _text_arg(args, "character")
         if wanted in chars:
             character = wanted
         elif section in ("stall", "stall_inventory"):
@@ -1491,7 +1506,7 @@ def _player_state(store_path: str, args: dict) -> str:
         # skill's family across BOTH buckets. abilities.level_req is not a
         # reliable known-gate (shrine/riddle unlocks like TameBear carry
         # level_req=1 but still need their unlock event).
-        skill = (args.get("skill") or "").strip()
+        skill = _text_arg(args, "skill")
         if not skill:
             return "player_state abilities error: missing required argument 'skill'."
         try:

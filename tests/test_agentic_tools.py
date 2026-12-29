@@ -205,6 +205,37 @@ def test_sql_query_empty_and_missing_args(store):
     assert "Unknown tool" in execute_tool(str(store), "teleport", {"x": 1})
 
 
+def test_non_string_tool_args_never_raise(store):
+    """contract: tool args arrive as model-generated JSON; a non-string value
+    is coerced to text before parsing instead of raising AttributeError out of
+    execute_tool (errors are strings). A numeric query still reaches the tool
+    as its literal text ('123'); an array/object value does not crash either."""
+    cases = [
+        ("sql_query", {"sql": 5}),
+        ("find_entities", {"query": 123}),
+        ("find_entities", {"query": "butter", "type": 7}),
+        ("get_page", {"title": 123}),
+        ("corpus_search", {"query": 123}),
+        ("corpus_search", {"query": {"a": 1}}),
+        ("corpus_get_doc", {"id": 123}),
+        ("player_state", {"section": 123}),
+        ("player_state", {"section": "abilities", "skill": 5}),
+        ("player_state", {"section": "items", "query": 5}),
+        ("player_state", {"section": "stall", "query": 123}),
+    ]
+    for name, args in cases:
+        out = execute_tool(str(store), name, args)
+        assert isinstance(out, str) and out
+    assert execute_tool(str(store), "corpus_search", {"query": 123}) == "0 results."
+    assert "missing required argument" in execute_tool(str(store), "corpus_search", {"query": None})
+    assert "missing required argument" in execute_tool(str(store), "corpus_get_doc", {"id": ""})
+    assert "No document matching '[]'." in execute_tool(str(store), "corpus_get_doc", {"id": []})
+    assert execute_tool(str(store), "sql_query", {"sql": 5}).startswith("SQL error:")
+    assert "No wiki page matching '123'." in execute_tool(str(store), "get_page", {"title": 123})
+    assert "No document" in execute_tool(str(store), "corpus_get_doc", {"id": 123})
+    assert "unknown section '123'" in execute_tool(str(store), "player_state", {"section": 123})
+
+
 def test_find_entities_hit_miss_and_type(store):
     out = execute_tool(str(store), "find_entities", {"query": "butter"})
     assert "recipe — Butter" in out
