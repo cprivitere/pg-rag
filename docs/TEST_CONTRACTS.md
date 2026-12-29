@@ -487,15 +487,15 @@ test (prove the source is fine) or recording a deliberate contract change
 - **Change ⇒** `uv run pytest tests/test_review_facts.py`, then `uv run python scripts/review_facts.py`
   to see the sheet a review pass pastes into its shared context.
 
-### L13 — Lint-slice scripts (changed-markdown, parity, exec-bit, commit-msg)
+### L13 — Lint-slice and workflow scripts (markdown, parity, exec-bit, commit-msg, todo-fold)
 
 - **Tests**: `test_lint_markdown_changed.py`, `test_check_lint_parity.py`,
-  `test_check_exec_bit.py`, `test_check_commit_msg.py`
+  `test_check_exec_bit.py`, `test_check_commit_msg.py`, `test_todo_fold.py`
 - **Source**: `scripts/lint_markdown_changed.py`, `scripts/check_lint_parity.py`,
-  `scripts/check_exec_bit.py`, `scripts/check_commit_msg.py`; wired by
-  `mise.toml` (`lint:fast`/`lint`/`lint:full` slices) and
-  `.github/workflows/ci.yml` (changed-markdown `--base`, parity, exec-bit
-  `--base` steps).
+  `scripts/check_exec_bit.py`, `scripts/check_commit_msg.py`,
+  `scripts/todo_fold.py`; wired by `mise.toml` (`lint:fast`/`lint`/`lint:full`
+  slices, `todo:fold`) and `.github/workflows/ci.yml` (changed-markdown
+  `--base`, parity, exec-bit `--base` steps).
 - **Contracts**: `lint_markdown_changed.py` lints only changed `*.md` files
   (default: staged + unstaged + unpushed; `--push`: unpushed-only and fail-closed
   on worktree overlap; `--base <sha>`: CI diff range, all-zero falls back to
@@ -511,10 +511,14 @@ test (prove the source is fine) or recording a deliberate contract change
   `--base` also scans files added in the CI range). `check_commit_msg.py` warns but
   never blocks (exit 0) for missing `feat|fix|impv|docs|test|build` prefixes
   (optional scope/bang); Merge and `release:` are exempt; `--self-test` pins the
-  contract.
+  contract. `todo_fold.py` folds `- [ ]` bullets from `.scratch/inbox/*.md`
+  into `TODO.md` under a dated `### Folded YYYY-MM-DD` heading (deduped by
+  normalized text, inbox bullets pruned after fold/when already tracked),
+  idempotent no-op when nothing changes, supports `--dry-run` and optional
+  `--pr` docs-only PR creation.
 - **Change ⇒** `uv run pytest tests/test_lint_markdown_changed.py
   tests/test_check_lint_parity.py tests/test_check_exec_bit.py
-  tests/test_check_commit_msg.py`, then `mise run lint:fast` and `mise drift`.
+  tests/test_check_commit_msg.py tests/test_todo_fold.py`, then `mise run lint:fast` and `mise drift`.
 
 ## Hard rules (no exceptions)
 

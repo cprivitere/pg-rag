@@ -181,7 +181,7 @@ Python ≥3.15, managed with `uv`. `mise tasks` lists everything. The
 `lint:ruff-format`, `lint:yaml`, `lint:shell`, `lint:markdown`,
 `lint:markdown-push`, `lint:drift`, `lint:exec-bit`, `lint:parity`,
 `lint:parity-push`, `lint:commit`, `lint:fast`, `lint`, `lint:full`,
-`format`, `lint-all`. Service
+`format`, `lint-all`, `todo:fold`. Service
 tasks (`llm-start`, `llm-stop`, `chatui-start`, `chatui-stop`) run
 `scripts/services.py`; the `.mise/tasks/` directory is gone.
 
@@ -210,6 +210,7 @@ mise lint-all                       # all local linters: ruff, format-check, yam
 uv run pytest                       # offline test suite
 mise drift                          # check docs/skills against the repo (alias dc)
 mise compliance                     # TOS/CoC hard-line scan (alias comp) — also step 1 of mise test
+mise run todo:fold                  # fold .scratch/inbox/*.md bullets into TODO.md (dedupe/prune, idempotent)
 ```
 
 **Build/refresh needs no servers**; only Q&A/eval (`golden*`, `chatui-start`/`chatui`,
@@ -252,7 +253,10 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
   (`- [ ]` entries with Effort/Impact/Suspects only; no `[x]`, no completed-entry
   narration — git history is the record). Never re-raise those items, and do not
   widen scope to untouched files except where one makes a claim about a file that
-  changed.
+  changed. Capture vs curation: drop raw `- [ ] ...` bullets in local
+  `.scratch/inbox/*.md` (gitignored); curate by running `mise run todo:fold`
+  (dedupes/prunes, appends under a dated `### Folded YYYY-MM-DD` heading,
+  idempotent) or by editing `TODO.md` directly. Keep entries open-only.
 - **Report to the fixed contract.** Severity (critical / high / medium / low /
   nit) · `file:line` · the defect · evidence (an exact quote or command output) ·
   the fix · `verified` or `[INFERENCE]`; then one verdict — **ship** /
@@ -399,9 +403,9 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **684 collected / 85 deselected / 599 default** (asserted by `mise drift`
+  **689 collected / 85 deselected / 604 default** (asserted by `mise drift`
   against a real collection) — the 85 being 16 data-heavy tests + the 69
-  parametrized golden cases, so the default offline run leaves **599** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **604** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over
