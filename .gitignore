@@ -243,6 +243,9 @@ docs/superpowers/
 # logs/ were stageable until this entry.
 logs/
 
+# Local scratch (inbox capture, briefs, notes) — never commit.
+.scratch/
+
 # Lint scratch dir — `ruff.toml` extend-exclude covers `.tmp`, so scratch files
 # there lint clean but were still stageable; ignore it here too.
 .tmp/
