@@ -496,7 +496,7 @@ test (prove the source is fine) or recording a deliberate contract change
   `scripts/check_exec_bit.py`, `scripts/check_commit_msg.py`,
   `scripts/todo_fold.py`, `scripts/setup_hooks.py`, `scripts/new_worktree.py`;
   wired by `mise.toml`
-  (`lint:fast`/`lint`/`lint:full` slices, `todo:fold`, `hooks:install`, `worktree`) and
+  (`lint:fast`/`lint`/`lint:full` slices, `todo:fold`, `todo:done`, `hooks:install`, `worktree`) and
   `.github/workflows/ci.yml` (changed-markdown
   `--base`, parity, exec-bit `--base` steps).
 - **Contracts**: `lint_markdown_changed.py` lints only changed `*.md` files
@@ -518,7 +518,8 @@ test (prove the source is fine) or recording a deliberate contract change
   into `TODO.md` under a dated `### Folded YYYY-MM-DD` heading (deduped by
   normalized text, inbox bullets pruned after fold/when already tracked),
   idempotent no-op when nothing changes, supports `--dry-run` and optional
-  `--pr` docs-only PR creation.
+  `--pr` docs-only PR creation. `--done <text>` deletes a uniquely matching
+  TODO entry by title/substring (errors on 0 or >1 matches).
   `setup_hooks.py` installs/verifies tracked `.githooks/` by setting
   `core.hooksPath=.githooks` (idempotent) and failing when expected hook
   files are missing or hooksPath is wrong; `--check` verifies without

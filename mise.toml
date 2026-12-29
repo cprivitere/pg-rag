@@ -332,6 +332,10 @@ run = [
 description = "Fold .scratch/inbox/*.md bullets into TODO.md (dedupe/prune, idempotent)"
 run = "uv run python scripts/todo_fold.py"
 
+[tasks."todo:done"]
+description = "Delete a shipped TODO entry by unique title/substring match"
+run = "uv run python scripts/todo_fold.py --done"
+
 [tasks."hooks:install"]
 description = "Install/verify tracked git hooks (core.hooksPath=.githooks)"
 run = "uv run python scripts/setup_hooks.py"
