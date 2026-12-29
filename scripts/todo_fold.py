@@ -213,42 +213,71 @@ def _git(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
 
 
 def open_docs_pr(todo_path: Path, *, today: str, cwd: Path) -> int:
-    """Create a docs-only PR containing the folded TODO. Best-effort convenience."""
+    """Create a docs-only PR containing the folded TODO (worktree-safe)."""
+    import shutil
+    import tempfile
+
     branch = f"docs/todo-fold-{today}"
-    # Create/switch branch, commit, push, PR.
-    for cmd in (
-        ["git", "switch", "-c", branch],
-        ["git", "add", "--", str(todo_path.relative_to(cwd)).replace("\\", "/")],
-        ["git", "commit", "-m", f"docs: fold inbox into TODO ({today})"],
-        ["git", "push", "-u", "origin", branch],
-    ):
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+    try:
+        rel = str(todo_path.relative_to(cwd)).replace("\\", "/")
+    except ValueError:
+        rel = todo_path.name
+
+    tmpdir = Path(tempfile.mkdtemp(prefix="todo-fold-"))
+    wt = tmpdir / "wt"
+    try:
+        for cmd, run_cwd in ((["git", "worktree", "add", str(wt), "-b", branch, "HEAD"], cwd),):
+            proc = subprocess.run(cmd, cwd=run_cwd, capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                sys.stderr.write(proc.stdout + proc.stderr)
+                return proc.returncode
+
+        dest = wt / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(todo_path, dest)
+
+        for cmd in (
+            ["git", "add", "--", rel],
+            ["git", "commit", "-m", f"docs: fold inbox into TODO ({today})"],
+            ["git", "push", "-u", "origin", branch],
+        ):
+            proc = subprocess.run(cmd, cwd=wt, capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                sys.stderr.write(proc.stdout + proc.stderr)
+                return proc.returncode
+
+        proc = subprocess.run(
+            [
+                "gh",
+                "pr",
+                "create",
+                "--base",
+                "main",
+                "--head",
+                branch,
+                "--title",
+                f"docs: fold inbox into TODO ({today})",
+                "--body",
+                "Automated TODO fold from `.scratch/inbox/` (docs-only).",
+            ],
+            cwd=wt,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        sys.stdout.write(proc.stdout)
         if proc.returncode != 0:
-            sys.stderr.write(proc.stdout + proc.stderr)
-            return proc.returncode
-    proc = subprocess.run(
-        [
-            "gh",
-            "pr",
-            "create",
-            "--base",
-            "main",
-            "--head",
-            branch,
-            "--title",
-            f"docs: fold inbox into TODO ({today})",
-            "--body",
-            "Automated TODO fold from `.scratch/inbox/` (docs-only).",
-        ],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    sys.stdout.write(proc.stdout)
-    if proc.returncode != 0:
-        sys.stderr.write(proc.stderr)
-    return proc.returncode
+            sys.stderr.write(proc.stderr)
+        return proc.returncode
+    finally:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(wt)],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def main(argv: list[str] | None = None) -> int:
