@@ -224,7 +224,8 @@ mise run worktree <name>            # create sibling worktree from origin/main +
 Terms: `GLOSSARY.md`. Loop rationale: `docs/adr/0001-software-factory-loop.md`.
 
 - **Backlog entry**: one curated open item in `TODO.md` (`- [ ]`, Effort/Impact/Suspects; no `[x]`, no completion narration).
-- **Inbox capture**: raw `- [ ]` note in local `.scratch/inbox/*.md` (gitignored). Curate via `mise run todo:fold` (dedupe/prune, dated `### Folded YYYY-MM-DD`, idempotent) or by editing `TODO.md` directly. Close out shipped entries with `mise run todo:done -- "text"` (unique match) or by deleting the line.
+<<<<<<< HEAD
+- **Inbox capture**: raw `- [ ]` note in local `.scratch/inbox/*.md` (gitignored). Curate via `mise run todo:fold` (dedupe/prune, dated `### Folded YYYY-MM-DD`, idempotent) or by editing `TODO.md` directly. Close out shipped entries with `mise run todo:done -- "text"` (unique match) or by deleting the line. `.github/workflows/todo-fold.yml` can fold on dispatch/schedule and open a docs-only PR when TODO changes.
 - **Ticket**: one independently shippable unit = one worktree + one PR. Cut with `mise run worktree <name>` (sibling worktree, `origin/main` base, `uv sync`, prints baseline).
 - **Worker orchestration**: one owner per ticket/worktree. Worker reads `AGENTS.md` + ticket/spec, edits only in-scope files, runs gates (`mise run lint:fast` + required tests), commits own hunks, opens PR, reports. Parent reviews/merges.
 - **PRs**: non-draft PRs targeting `main` that touch only `*.md` files auto-merge after green `CI` (docs-automerge workflow). All other PRs stop for an explicit merge instruction.
@@ -559,9 +560,9 @@ file type this repo ships.
   when skipped. `mise compliance` (alias `comp`) runs it standalone, `mise test`
   runs it before pytest, tracked `.githooks/` run the local gate flow on a
   provisioned checkout (`pre-commit` lint:fast, `commit-msg` prefix warn,
-  `pre-push` compliance, `post-merge`/`post-rewrite` todo:fold — fail-open
-  where required). Install/verify with `mise run hooks:install`
-  (`core.hooksPath=.githooks` is local config — a fresh clone re-sets it),
+  `pre-push` compliance — fail-open where required). Install/verify with
+  `mise run hooks:install` (`core.hooksPath=.githooks` is local config — a
+  fresh clone re-sets it),
   and CI `checks` runs it on every push to `main`/PR.
 - **Key suites** (from `tests/`): `test_documents.py` (doc shape),
   `test_chunking.py`, `test_llm.py`/`test_connectivity.py` (LLM client SSE +
