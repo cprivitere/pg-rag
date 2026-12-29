@@ -5,8 +5,8 @@ description: Regression-triage and test discipline for pg-rag — how to decide 
 
 # testing — regression triage & test discipline
 
-**700 collected / 86 deselected / 614 default** (the
-default `not slow` marker deselects 85: 16 data-heavy tests + the 69
+**701 collected / 86 deselected / 615 default** (the
+default `not slow` marker deselects 86: 16 data-heavy tests + the 70
 parametrized golden cases; one POSIX-only port-owner case skips on Windows) —
 collection. Everything is
 offline — the golden gate is the only suite that needs a server, and only the
@@ -58,7 +58,7 @@ sweep/compare, `test_golden_check.py` = the offline gate drives it via
 ## After a change
 
 - Corpus change → `tests/test_agentic_tools.py` (`corpus_search` is FTS5 over
-  the store's `documents`), then `mise sql-store`.
+  the store's `documents` plus exact-name recipe routing), then `mise sql-store`.
 - Tool-loop change → the L3 suite (`test_agentic_tools.py`,
   `test_agentic_loop.py`, `test_agentic_tune.py`), then a `mise chat`
   smoke (LLM only).

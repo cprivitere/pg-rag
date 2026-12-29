@@ -54,7 +54,7 @@ Question → agentic.loop.run_loop (blocking, bounded rounds; temp 0 / seed 0 by
             ├─ sql_query      read-only SELECT over the store (LIMIT 200, 2M-op budget)
             ├─ find_entities  FTS5 over entity_names
             ├─ get_page       full wiki page text (exempt from the result cap)
-            ├─ corpus_search  FTS5 bm25() over documents (or tbl-filtered --corpus tool)
+            ├─ corpus_search  FTS5 bm25() over documents (+ exact-name recipe docs; or tbl-filtered --corpus tool)
             ├─ corpus_get_doc reassemble a chunked parent (chunk id → parent + chunks)
             └─ player_state   live-session sections (summary/skills/stall/abilities/…)
                         ▼
@@ -475,9 +475,9 @@ a review round.
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **700 collected / 86 deselected / 614 default** (asserted by `mise drift`
-  against a real collection) — the 85 being 16 data-heavy tests + the 69
-  parametrized golden cases, so the default offline run leaves **614** (one POSIX-only port-owner case skips on Windows) — all
+  **701 collected / 86 deselected / 615 default** (asserted by `mise drift`
+  against a real collection) — the 86 being 16 data-heavy tests + the 70
+  parametrized golden cases, so the default offline run leaves **615** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over
@@ -491,14 +491,14 @@ a review round.
   is the harness's defense. For a byte-reproducible comparison, launch the
   server with `--reasoning off`. See `docs/LLM_MODEL_WIRING.md` → "Card flags &
   determinism".
-- **Golden CLI**: `mise golden` (all 69 files through the loop, exit 1 on
+- **Golden CLI**: `mise golden` (all 70 files through the loop, exit 1 on
   missing facts), `mise golden-short` (`--tier short`, 8 cases),
   `mise golden-one <id>` (named cases), `mise golden-type <type...>`. `--tier`,
   `--ids`, `--type`, `--max-facts`, `--diagnose`, `--export`, `--corpus`,
   `--max-rounds`, `--store`, `--report` are the `golden_check.py` flags.
   Per-case cost is dominated by the reasoning model's rounds — a store-only
   case with 1-2 rounds answers in tens of seconds, but a 5-6 round wiki case
-  takes minutes, so a full 69-case run is a long background job, not a
+  takes minutes, so a full 70-case run is a long background job, not a
   foreground watch. `--diagnose` labels a miss GEN-side (fact was in the fed
   context, the model dropped it) vs RET-side (never retrieved) from the
   `documents`/`trace_rounds` the loop returns.
@@ -510,7 +510,8 @@ a review round.
   path — `L3`/`L4` in today's map are the tool loop and the SQLite store, both
   live. What remains for retrieval is the agentic layer: `test_agentic_loop.py`,
   `test_agentic_tools.py` (the BM25 pickle suite went with the corpus→store
-  move; `corpus_search` is FTS5 `bm25()` over the store's `documents`).
+  move; `corpus_search` is FTS5 `bm25()` over the store's `documents` plus
+  exact-name per-recipe routing).
   `docs/TEST_CONTRACTS.md` is the authoritative map — read the L-agentic layer before touching retrieval.
 - **Test edits are contract changes.** Editing what a test *asserts* is not a
   workaround — state the new contract in the test, run the layer's sibling

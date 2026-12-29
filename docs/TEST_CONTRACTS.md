@@ -118,17 +118,34 @@ test (prove the source is fine) or recording a deliberate contract change
 - **Source**: `src/pgrag/agentic/store.py` (`_ingest_documents`, the
   `documents` table + `documents_fts` external-content FTS5 index),
   `src/pgrag/agentic/tools.py` (`_corpus_search`, `_fts_query`,
-  `_QUERY_STOPWORDS`, `_TOOL_FILTER_TABLES`)
+  `_QUERY_STOPWORDS`, `_TOOL_FILTER_TABLES`, `_routed_recipe_ids`,
+  `_name_match_offset`, `_norm_text`, `_APOSTROPHE_MAP`)
 - **Contracts**: the store build runs `build_documents(db)` in-process and
   inserts every doc (`id, type, text, source, tbl, name, keywords, parent_id`)
   stamped with `DOCUMENTS_VERSION` (`documents_version`) — no intermediate artifact, no staleness refusal.
   `corpus_search` is one FTS5 query (`bm25()`-ranked, OR-terms with prefix
-  matching); the hit line keeps its shape (`id | name (table) | snippet`,
-  capped at `_SEARCH_SNIPPET`); `corpus='tool'` filters the SQL-table
-  renderings (`_TOOL_FILTER_TABLES`); `tools._QUERY_STOPWORDS` filters
-  function words query-side only (the FTS index keeps every token), and an
-  all-stopword query keeps its terms rather than matching nothing. Owned by
-  L3's `test_agentic_tools.py` (the `corpus_search` FTS facet).
+  matching, repeated terms deduped) plus exact-name recipe routing: item/recipe
+  names from `entity_names` — or every item/recipe display name and item
+  internal alias when the candidate list saturates at
+  `_ENTITY_CANDIDATE_LIMIT` — that appear verbatim in the query
+  (whitespace/case-normalized, curly apostrophes folded, word-bounded —
+  `Sugar` does not match inside `Sugar-Laced`; names shorter than 4 chars
+  never match) map to their per-recipe docs (recipe scroll `bestow_recipes`,
+  item `sources` Recipe entries — skipped when the item is a generic byproduct
+  made by more than `_MAX_PRODUCER_RECIPES` recipes — or a same-name recipe;
+  duplicate display-name items all route; internal-name aliases never override
+  display names) and those `recipe_<id>` docs are listed first, ordered by
+  each entity's first valid mention, capped at `_ROUTED_RECIPE_LIMIT` and
+  deduped against the FTS hits — the bm25 hits are never displaced, only led.
+  That routing is what puts the v26 recipe docs (ingredient names +
+  `Item codes (…)`) into a multi-item question's seed instead of only
+  family-level wiki rows. The hit line keeps its shape
+  (`id | name (table) | snippet`, capped at `_SEARCH_SNIPPET`);
+  `corpus='tool'` filters the SQL-table renderings (`_TOOL_FILTER_TABLES`);
+  `tools._QUERY_STOPWORDS` filters function words query-side only (the FTS
+  index keeps every token), and an all-stopword query keeps its terms rather
+  than matching nothing. Owned by L3's `test_agentic_tools.py` (the
+  `corpus_search` FTS facet).
 - **Change ⇒** `uv run pytest tests/test_agentic_tools.py`, then
   `mise sql-store` and inspect `corpus_search --corpus full|tool`.
 
@@ -309,7 +326,7 @@ test (prove the source is fine) or recording a deliberate contract change
   never delete one, when the corpus wording legitimately differs. The pytest
   gate parametrizes over every file at collection time and skips unless the LLM
   (:8080) is up (**LLM only**) — `-m short` selects the 8-case
-  `SHORT_TIER_IDS`; the default `not slow` marker deselects all 69 golden cases (both tiers are `slow`).
+  `SHORT_TIER_IDS`; the default `not slow` marker deselects all 70 golden cases (both tiers are `slow`).
   retry-once for reasoning-ON noise; both attempts failing = regression.
   `SHORT_TIER_IDS`/`GOLDEN_DIR` are single-sourced in
   `pgrag.agentic.eval` (asserted by `scripts/check_docs.py`).
@@ -321,7 +338,7 @@ test (prove the source is fine) or recording a deliberate contract change
   actual facts.
   **Per-case cost is dominated by the reasoning model's rounds** — a
   store-only case answers in tens of seconds; a 5-6 round wiki case takes
-  minutes; the full 69-case set is a long background run, not a foreground
+  minutes; the full 70-case set is a long background run, not a foreground
   watch. Use `mise golden-one <id>` while iterating.
 - **Golden-rerun tooling** (`scripts/golden_rerun.py`, `mise golden-one`/
   `golden-flaky`/`golden-flaky-list`): rerun named case(s); every run appends
