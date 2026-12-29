@@ -42,12 +42,15 @@ Manual/agent path:
    - own asking history (`visible`/`configured`),
    - CDN base value (`items.value` — the vendor floor),
    - `source:` lines (where the item comes from / is spent),
-   - work-order floor (fixed payout ÷ required count, when it applies),
+   - work-order turn-in value (payout ÷ required count), when present,
    - chat mentions when present — dated asks from other players, never own sales.
+   Manual call shape: `execute_tool("data/sqlite_gorgon.db", "player_state", {"section":"stall","query":"<item>"})`.
 4. **Suggest.** Per item: HOLD, RAISE, or CUT with the comp behind it.
-   Pricing layers, in order: own realized sale > own ask history > base value
-   - work-order floor. Name seasonal/low-confidence calls (masks, remnants)
-   as volatile.
+   Pricing layers, in order: own realized sale > own ask history > chat/other-player ask > base value.
+   Work-order turn-in value is a **seller opportunity cost**, not a buy-side floor:
+   buyers won't pay WO-per-unit to fulfill that WO at a loss. Market above WO = fine.
+   Market below WO = sell-vs-turn-in tradeoff (state it: list lower for liquidity, or turn in / hold).
+   Never raise a proven market price up to WO. Name seasonal/low-confidence calls (remnants, holiday/event) as volatile.
 
 ## Traps
 
@@ -56,6 +59,12 @@ Manual/agent path:
 - `stall_events` holds the player's OWN ledger only; there is no other-stall
   signal in the store (glogger's `stall_price_observations` was dropped with
   its OCR capture surface) — chat mentions are the only other-player prices.
+- `stall` query matches loosely; use only result lines whose item name exactly
+  matches the target (sold/ask/base-value/chat). Ignore mixed-in items
+  (e.g. Corn↔Unicorn Milk/Cheese, Magic Sand↔Antimagic Sand).
 - Zero 7-day sales on an item is not a cut signal by itself; most of the
   stall was already repriced on 2026-11-09 — cutting again prices against no signal.
 - Restocks (sold-out items with proven prices) are a separate list from reprices.
+- Ad-hoc chat price scans: prefer store extractor
+  `from pgrag.agentic.tools import _chat_price_lines, _connect` over raw
+  `LIKE '%fat%'` SQL (noise: FATALITY/JSON/system rows).
