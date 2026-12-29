@@ -667,7 +667,9 @@ def _corpus_search(store_path: str, args: dict, corpus: str = "full") -> str:
         return "corpus_search error: missing required argument 'query'."
     try:
         k = int(args.get("k") or 10)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: JSON 1e400/Infinity decodes to float('inf'); a
+        # non-finite or non-numeric k falls back to the default, never raises.
         k = 10
     k = max(1, min(k, 20))
     match = _fts_query(query)
