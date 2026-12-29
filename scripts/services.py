@@ -563,6 +563,57 @@ def _tail(path: Path, lines: int = 20) -> str:
     return "\n".join(text.splitlines()[-lines:])
 
 
+def list_logs() -> int:
+    """List the log files under LOG_DIR (`mise logs`; Windows and POSIX)."""
+    if not LOG_DIR.is_dir():
+        print(f"no log directory at {LOG_DIR}")
+        return 0
+    rows = []
+    for path in sorted(LOG_DIR.iterdir()):
+        if not path.is_file():
+            continue
+        st = path.stat()
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))
+        rows.append((path.name, st.st_size, stamp))
+    if not rows:
+        print(f"no log files in {LOG_DIR}")
+        return 0
+    width = max(len(r[0]) for r in rows)
+    print(f"{'name':{width}s}  {'size':>12s}  modified")
+    for name, size, stamp in rows:
+        print(f"{name:{width}s}  {size:>12,d}  {stamp}")
+    return 0
+
+
+def tail_log(name: str = "llm.log", lines: int = 20, follow: bool = True) -> int:
+    """Print the last ``lines`` of a log under LOG_DIR, then follow it like
+    ``tail -f`` until Ctrl-C (`mise tail-llm`; Windows and POSIX). A bare name
+    with no suffix gets ``.log`` appended (``tail llm`` == ``tail llm.log``)."""
+    path = Path(name)
+    if not path.is_absolute():
+        path = LOG_DIR / path
+    if not path.suffix:
+        path = path.with_suffix(".log")
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh.readlines()[-lines:]:
+                print(line, end="", flush=True)
+            if not follow:
+                return 0
+            try:
+                while True:
+                    chunk = fh.readline()
+                    if chunk:
+                        print(chunk, end="", flush=True)
+                    else:
+                        time.sleep(0.5)
+            except KeyboardInterrupt:
+                return 0
+    except OSError as exc:
+        print(f"(cannot tail {path}: {exc})")
+        return 1
+
+
 # --- actions ---
 
 
@@ -633,22 +684,32 @@ def start(name: str, foreground: bool = False) -> int:
         except ValueError:  # log dir on another Windows drive than the repo
             rel_log = str(log_path)
         deadline = time.monotonic() + START_GRACE_S
+        health = str(svc["health"])
         while time.monotonic() < deadline:
             if proc.poll() is not None:
-                print(
-                    f"{label} exited immediately (code {proc.returncode}); last lines of {rel_log}:"
-                )
-                print(_tail(log_path))
-                # A pidfile naming a dead pid is a hazard, not a record: `stop`
-                # would later trust it and signal whatever recycled that number.
-                _clear_pid(name)
-                return 1
-            if _port_open(port):
+                return _startup_exit(name, label, proc.returncode, log_path, rel_log)
+            # A bound port is not a loaded model: llama-server listens before
+            # /health turns 200 and a load failure kills it just after bind.
+            # Only the health probe (503 = loading, 200 = ready) means "Started".
+            healthy, state = _probe(health)
+            if healthy and state == "Running":
                 print(f"Started {label} (pid {pid})")
                 return 0
             time.sleep(0.2)
+        if proc.poll() is not None:
+            return _startup_exit(name, label, proc.returncode, log_path, rel_log)
         print(f"Started {label} (pid {pid}) — still loading; log: {rel_log}")
         return 0
+
+
+def _startup_exit(name: str, label: str, code: int | None, log_path: Path, rel_log: str) -> int:
+    """Spawn died during startup: show the log tail and fail (a pidfile naming a
+    dead pid is a hazard, not a record — `stop` would trust it and signal
+    whatever recycled that number)."""
+    print(f"{label} exited during startup (code {code}); last lines of {rel_log}:")
+    print(_tail(log_path))
+    _clear_pid(name)
+    return 1
 
 
 def stop(name: str) -> int:
@@ -751,25 +812,37 @@ def main(argv: list[str] | None = None) -> int:
             ":7860); cross-platform (Windows + POSIX), stdlib only."
         ),
     )
-    parser.add_argument("action", choices=("start", "stop", "status"), help="what to do")
+    parser.add_argument(
+        "action",
+        choices=("start", "stop", "status", "logs", "tail"),
+        help="what to do (logs = list log files; tail = follow a log, default llm.log)",
+    )
     parser.add_argument(
         "service",
         nargs="?",
-        default="all",
-        choices=("llm", "chat", "all"),
-        help="which service (default: all)",
+        default=None,
+        help="service for start/stop/status (llm|chat|all, default all); log file for tail",
     )
     parser.add_argument(
         "--foreground",
         action="store_true",
         help="run in the foreground (debug; Ctrl-C stops the child)",
     )
+    parser.add_argument("--lines", type=int, default=20, help="tail: lines to print first")
+    parser.add_argument("--no-follow", action="store_true", help="tail: print the tail and exit")
     args = parser.parse_args(argv)
     if args.foreground and args.action != "start":
         parser.error("--foreground is only valid with `start`")
+    if args.action == "logs":
+        return list_logs()
+    if args.action == "tail":
+        return tail_log(args.service or "llm.log", lines=args.lines, follow=not args.no_follow)
+    service = args.service or "all"
+    if service not in ("llm", "chat", "all"):
+        parser.error(f"unknown service {service!r} (expected llm, chat, or all)")
     if args.action == "status":
-        return status(None if args.service == "all" else args.service)
-    keys = ("llm", "chat") if args.service == "all" else (args.service,)
+        return status(None if service == "all" else service)
+    keys = ("llm", "chat") if service == "all" else (service,)
     worst = 0
     for key in keys:
         rc = start(key, foreground=args.foreground) if args.action == "start" else stop(key)

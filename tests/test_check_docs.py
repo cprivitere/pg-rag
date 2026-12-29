@@ -133,6 +133,12 @@ def _clean_tree(tmp_path: Path, **overrides: str | None) -> Path:
             '\n[tasks.demo]\nrun = "true"\n'
         ),
         "ruff.toml": '[lint]\nselect = ["F"]\nignore = ["F841"]\n',
+        "pyproject.toml": (
+            "[tool.pytest.ini_options]\n"
+            f'markers = ["long: remaining golden evaluation set '
+            f"({len(goldens) - len(agentic_eval.SHORT_TIER_IDS)} files; "
+            'excludes the 8-case short tier)"]\n'
+        ),
         "src/pgrag/cli.py": "def main():\n    pass\n",
         "scripts/services.py": "# reads LLM_MODEL / LLM_FLAGS from the environment\n",
         "scripts/agentic_tune.py": "# reads LLM_MODEL / LLM_FLAGS from the environment\n",
@@ -376,6 +382,34 @@ def test_the_ownership_parser_follows_the_convention_not_the_markup(tmp_path, mo
     assert "every test file is owned by exactly one layer" in capsys.readouterr().out
 
 
+def test_stale_golden_count_anchor_is_drift(tmp_path, monkeypatch, capsys):
+    """A doc narrating the full-run count ("all N files", "full N-case run") that
+    quotes a stale total is drift — the prose class that drifted silently when
+    goldens were added (pyproject's long marker is checked separately)."""
+    root = _clean_tree(tmp_path)
+    agents = root / "AGENTS.md"
+    agents.write_text(
+        agents.read_text(encoding="utf-8") + "\nrun all 99 files; full 99-case run\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cd, "ROOT", root)
+    assert cd.main() == 1
+    out = capsys.readouterr().out
+    assert "golden count anchors stale" in out
+    assert "AGENTS.md" in out
+
+
+def test_stale_pyproject_long_marker_count_is_drift(tmp_path, monkeypatch, capsys):
+    root = _clean_tree(tmp_path)
+    pyproject = root / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text(encoding="utf-8").replace("1 files", "7 files"), encoding="utf-8"
+    )
+    monkeypatch.setattr(cd, "ROOT", root)
+    assert cd.main() == 1
+    assert "pyproject long-marker golden count stale" in capsys.readouterr().out
+
+
 def test_a_provisioned_tree_reports_no_drift(tmp_path, monkeypatch, capsys):
     """The gate's own happy path: everything it needs is present, so it must
     report zero drift *and* exit 0 — the baseline the missing-file cases below
@@ -399,6 +433,7 @@ def test_a_provisioned_tree_reports_no_drift(tmp_path, monkeypatch, capsys):
         ("scripts/services.py", "scripts/services.py missing"),
         (".agents/skills/evaluation/SKILL.md", "evaluation skill missing"),
         ("TODO.md", "TODO.md missing"),
+        ("pyproject.toml", "pyproject long-marker description missing"),
     ],
 )
 def test_a_missing_input_is_loud_and_never_a_traceback(

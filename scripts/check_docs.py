@@ -358,6 +358,69 @@ def main() -> int:
         else:
             _report("OK", "evaluation skill golden counts match")
 
+        # The count is also narrated in prose ("all N files", "full N-case
+        # run/set", "current N-case gate") and in the long-marker description
+        # in pyproject; every one of those drifted when goldens were added and
+        # only a reviewer caught it. Any quoted number must equal the live
+        # total (match on the phrase, not a fixed file list — a doc that drops
+        # the sentence is not drift, a stale number is).
+        total = len(golden_files)
+        prose_anchors = [
+            ("all N files", r"all (\d+) files"),
+            ("full N-case run/set", r"full (\d+)-case (?:run|set)"),
+            ("current N-case gate", r"current (\d+)-case gate"),
+        ]
+        scanned = [
+            ROOT / "AGENTS.md",
+            eval_skill,
+            ROOT / "docs" / "TEST_CONTRACTS.md",
+            ROOT / "docs" / "LLM_MODEL_WIRING.md",
+        ]
+        stale_counts: list[str] = []
+        for path in scanned:
+            if not path.exists():
+                continue
+            body = path.read_text(encoding="utf-8")
+            for label, pattern in prose_anchors:
+                for found in re.findall(pattern, body):
+                    if int(found) != total:
+                        stale_counts.append(f"{path.relative_to(ROOT)}: {label}={found}")
+        if stale_counts:
+            _drift(f"golden count anchors stale (expected {total})", "; ".join(stale_counts))
+        else:
+            _report("OK", f"golden count anchors match ({total})")
+
+        try:
+            from pgrag.agentic.eval import SHORT_TIER_IDS
+        except Exception as exc:  # pragma: no cover - environment
+            _drift("cannot import SHORT_TIER_IDS", str(exc))
+        else:
+            long_count = total - len(SHORT_TIER_IDS)
+            pyproject = ROOT / "pyproject.toml"
+            long_line = (
+                next(
+                    (
+                        line
+                        for line in pyproject.read_text(encoding="utf-8").splitlines()
+                        if '"long:' in line
+                    ),
+                    None,
+                )
+                if pyproject.exists()
+                else None
+            )
+            if long_line is None:
+                _drift("pyproject long-marker description missing", "pyproject.toml")
+            else:
+                quoted = re.search(r"(\d+) files", long_line)
+                if quoted is None or int(quoted.group(1)) != long_count:
+                    _drift(
+                        "pyproject long-marker golden count stale",
+                        f"expected {long_count} files in {long_line.strip()}",
+                    )
+                else:
+                    _report("OK", f"pyproject long-marker count matches ({long_count})")
+
     # --- 4b. Golden harness surface (owner: pgrag.agentic.eval) ------------
     # The classic harness was deleted; golden ownership + tier membership now
     # live in pgrag.agentic.eval, driven by the loop CLI scripts/golden_check.py.

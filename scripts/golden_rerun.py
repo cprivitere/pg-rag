@@ -167,15 +167,32 @@ def all_golden_ids() -> list[str]:
     return [p.stem for p in sorted(GOLDEN_DIR.glob("*.json"))]
 
 
+_GOLDEN_TYPES = ("entity", "recipe", "comparison", "general")
+
+
+def _parse_types(raw: str) -> list[str]:
+    """Comma-separated `--type` value -> validated list of golden types."""
+    types = [t.strip() for t in raw.split(",") if t.strip()]
+    bad = [t for t in types if t not in _GOLDEN_TYPES]
+    if not types or bad:
+        raise ValueError(
+            f"unknown --type value(s) {bad or [raw]!r}; expected a comma-separated "
+            f"subset of {', '.join(_GOLDEN_TYPES)}"
+        )
+    return types
+
+
 def _matches(golden: dict, args) -> bool:
-    return (args.type is None or golden.get("type") == args.type) and (
+    # main() parses --type into a list of types (comma-separated on the CLI),
+    # so the multi-type lane (`mise golden-type recipe entity`) needs no shell loop.
+    return (args.type is None or golden.get("type") in args.type) and (
         args.max_facts is None or len(golden["facts"]) <= args.max_facts
     )
 
 
 def _filter_label(args) -> str:
     parts = [
-        f"--type {args.type}" if args.type else None,
+        f"--type {','.join(args.type)}" if args.type else None,
         f"--max-facts {args.max_facts}" if args.max_facts is not None else None,
     ]
     return " ".join(p for p in parts if p)
@@ -361,8 +378,8 @@ def main() -> int | None:
     )
     parser.add_argument(
         "--type",
-        choices=["entity", "recipe", "comparison", "general"],
-        help="run only goldens whose JSON `type` matches",
+        help="run only goldens whose JSON `type` matches (comma-separated: "
+        "entity, recipe, comparison, general)",
     )
     parser.add_argument(
         "--max-facts",
@@ -372,6 +389,11 @@ def main() -> int | None:
         help="run only goldens with <= N fact groups (weight cap)",
     )
     args = parser.parse_args()
+    if args.type:
+        try:
+            args.type = _parse_types(args.type)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     if args.selection == "list":
         history = load_history()

@@ -103,7 +103,8 @@ stay local by decision and do not run in CI (they need LLM :8080).
   just made.
 - `mise golden-one <id[,id2]>` — rerun named cases (`scripts/golden_rerun.py`;
   comma-separated).
-- `mise golden-type <type...>` — run one type's subset (repeatable).
+- `mise golden-type <type...>` — run one type's subset (one or more types,
+  comma-joined into a single `--type` run).
 - `mise golden-flaky` / `mise golden-flaky-list` — focus on ids whose recent-10
   miss-share exceeds 50% (plus manual `data/golden/FLAKY.txt`), or audit every
   id's share. Every run appends a `{id, missing, missing_facts, query_type,

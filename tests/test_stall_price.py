@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -352,13 +353,17 @@ def test_pull_glogger_custom_command_runs(tmp_path, monkeypatch, capsys):
     from scripts import pull_glogger
 
     target = tmp_path / "glogger.db"
+    # A tiny script run through sys.executable works under both sh and cmd.exe;
+    # an inline `python3 -c "open('C:\...')"` raised SyntaxError on Windows
+    # (backslash escapes), so the suite only passed on the Linux host.
+    helper = tmp_path / "make_snapshot.py"
+    helper.write_text(
+        "import pathlib, sys\npathlib.Path(sys.argv[1]).write_bytes(b'ok')\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("PGRAG_GLOGGER_DB", str(target))
     monkeypatch.delenv("PGRAG_GLOGGER_SSH_HOST", raising=False)
-    # Command creates the landing file.
-    monkeypatch.setenv(
-        "PGRAG_GLOGGER_PULL",
-        f"python3 -c \"open('{target}', 'wb').write(b'ok')\"",
-    )
+    monkeypatch.setenv("PGRAG_GLOGGER_PULL", f'"{sys.executable}" "{helper}" "{target}"')
     monkeypatch.setattr("sys.argv", ["pull_glogger.py"])
     rc = pull_glogger.main()
     out = capsys.readouterr().out
@@ -392,7 +397,9 @@ def test_pull_session_custom_command_runs(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PGRAG_SESSION_DIR", str(target))
     monkeypatch.delenv("PGRAG_SESSION_SSH_HOST", raising=False)
     monkeypatch.delenv("PGRAG_GLOGGER_SSH_HOST", raising=False)
-    monkeypatch.setenv("PGRAG_SESSION_PULL", "true")
+    # Portable no-op shell command (`true` is not a cmd.exe builtin); the
+    # landing dir is pre-created above.
+    monkeypatch.setenv("PGRAG_SESSION_PULL", f'"{sys.executable}" -c pass')
     monkeypatch.setattr("sys.argv", ["pull_session.py"])
     rc = pull_session.main()
     out = capsys.readouterr().out

@@ -350,11 +350,14 @@ test (prove the source is fine) or recording a deliberate contract change
   one `{id, missing, missing_facts, query_type, attempt_n, ts}` record to
   `data/golden/history.jsonl`; `flaky` selects ids whose recent-10 miss-share
   exceeds 50% (plus manual entries in `data/golden/FLAKY.txt`); `list` audits
-  shares. `history.jsonl` is an accumulating ledger, **not a build output** —
+  shares. `--type` takes a comma-separated subset of the golden types
+  (`recipe,entity`), which is how `mise golden-type recipe entity` passes
+  multiple types in one `uv run` task (no PowerShell loop).
+  `history.jsonl` is an accumulating ledger, **not a build output** —
   its tests use tmp paths only. Note: the classic harness's offline rerun and
   xfail-gate tests were deleted with the dense path: the run/record path is
   exercised via the CLI, while the audit/selection filters (`audit_rows`,
-  `flaky_ids`) are unit-tested offline in `test_golden_rerun.py`.
+  `flaky_ids`, `_parse_types`) are unit-tested offline in `test_golden_rerun.py`.
 
 ### L7 — LLM client
 
@@ -441,9 +444,13 @@ test (prove the source is fine) or recording a deliberate contract change
   permission-denied signal, a `taskkill` that failed to run) skips the grace window and keeps the
   pidfile — reported as that
   failure, never as "surviving children"; a spawn that dies immediately leaves no pidfile;
-  status probes the per-service health URL (`:8080/health` for the LLM, `:7860/` for chat) and treats
-  HTTP 503 as **loading** (up), so `status` exits 0 on a healthy boot and 1 only when a service is
-  genuinely down.
+  `start` waits for the per-service health probe (HTTP 200 = Running), not just a bound port
+  (llama-server binds :8080 before the model loads; 503 = still loading, an exit during that
+  phase prints the log tail and returns 1); the `logs` / `tail` actions list `LOG_DIR` and
+  print/follow a log file (default `llm.log`; `--no-follow` for scripts), replacing the old
+  PowerShell-only viewers; status probes the per-service health URL (`:8080/health` for the
+  LLM, `:7860/` for chat) and treats HTTP 503 as **loading** (up), so `status` exits 0 on a
+  healthy boot and 1 only when a service is genuinely down.
 - **Change ⇒** `uv run pytest tests/test_services.py -q`, then a live `mise start` / `mise status` /
   `mise stop` smoke (the manager owns the real :8080/:7860 processes).
 
@@ -459,7 +466,10 @@ test (prove the source is fine) or recording a deliberate contract change
   to that SKILL.md too (a skill bundles its own scripts) — while a *missing* source is drift, never a
   silent skip; `DOCUMENTS_VERSION` is quoted as a symbol (never a literal) in AGENTS.md / this map /
   RULES.md / the pg-rag skill; the golden counts, `SHORT_TIER_IDS` and `GOLDEN_DIR` the evaluation
-  skill/gate quote exist; the documented `golden_check.py` flags are real; every skill named by
+  skill/gate quote exist; every prose golden-count anchor (`all N files`, `full N-case run/set`,
+  `current N-case gate`) and pyproject's `long:` marker count quote the live golden total / long
+  tier, so adding a golden that leaves the narration stale is drift; the documented
+  `golden_check.py` flags are real; every skill named by
   `CANONICAL_SKILLS` **or** by the tree (a `SKILL.md` directory) is present and carries frontmatter —
   the union is deliberate, since a tree-only list cannot report a canonical skill deleted outright
   and a canonical-only list cannot report a newly landed skill; each `[env]` model single-source
@@ -548,7 +558,11 @@ test (prove the source is fine) or recording a deliberate contract change
   writing config.
   `new_worktree.py` creates a sibling worktree from a base ref (default
   `origin/main`), runs `uv sync` unless `--no-sync`, and prints the cut
-  baseline.
+  baseline; `--remove <name>` reverses it after the PR merges — removes the
+  registered worktree, deletes the branch (an ancestor of `origin/main` is
+  force-deleted even when the shared checkout's HEAD trails; an unmerged branch
+  is left in place with a message), never recursively deletes a path that is
+  not a registered worktree, and treats an already-gone worktree as success.
 - **Change ⇒** `uv run pytest tests/test_lint_markdown_changed.py
   tests/test_check_lint_parity.py tests/test_check_exec_bit.py
   tests/test_check_commit_msg.py tests/test_todo_fold.py
