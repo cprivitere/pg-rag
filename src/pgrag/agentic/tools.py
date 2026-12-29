@@ -461,6 +461,157 @@ def _fts_query(query: str) -> str:
     return " OR ".join(f'"{t}"*' for t in terms)
 
 
+# Exact-name recipe routing for corpus_search: entity-name FTS candidates
+# (then an exact whole-phrase query check) and the doc caps on routed recipes.
+# An item made by more than _MAX_PRODUCER_RECIPES recipes is a generic
+# byproduct (Empty Bottle: 400; Basic Fish Scales: 55) — skip its producer
+# mapping so such a mention does not flood the hits with unrelated recipes.
+_ENTITY_CANDIDATE_LIMIT = 200
+_ROUTED_RECIPE_LIMIT = 10
+_MAX_PRODUCER_RECIPES = 4
+
+
+def _norm_text(text: str) -> str:
+    return " ".join((text or "").lower().split())
+
+
+def _name_in_query(name: str, qnorm: str) -> bool:
+    """True when normalized ``name`` appears as a whole phrase in ``qnorm``.
+
+    Hyphen counts as a word character, so the item 'Sugar' does not match
+    inside 'Sugar-Laced'. A match must not touch an alphanumeric either side.
+    """
+    if len(name) < 4:
+        return False
+    start = 0
+    while True:
+        i = qnorm.find(name, start)
+        if i < 0:
+            return False
+        before = qnorm[i - 1] if i > 0 else " "
+        after = qnorm[i + len(name)] if i + len(name) < len(qnorm) else " "
+        if not (before.isalnum() or before == "-") and not (after.isalnum() or after == "-"):
+            return True
+        start = i + 1
+
+
+def _routed_recipe_ids(conn: sqlite3.Connection, query: str, fts_match: str) -> list[int]:
+    """Recipe ids for item/recipe names stated verbatim in ``query``.
+
+    Multi-item questions (e.g. five recipe scrolls at once) otherwise return
+    only family-level wiki rows from FTS: bm25 prefers the short table-row
+    docs, and the per-recipe docs — which carry the ingredient NAMES plus the
+    v26 pre-joined 'Item codes (…)' line — never enter the model's context,
+    so answers quote raw item codes or drop ingredients entirely. Routing is
+    exact-name only: an entity_names FTS candidate must appear verbatim in
+    the question (whitespace/case-normalized, word-bounded). A matched item
+    maps through its ``bestow_recipes`` (recipe scroll → recipes it teaches)
+    and its ``sources`` Recipe entries (crafted product → recipes producing
+    it, skipped for generic byproducts made by > _MAX_PRODUCER_RECIPES
+    recipes); a recipe name (or an item name shared with a recipe) maps to
+    that recipe. Order follows the question's first mention; duplicates
+    dropped; capped at _ROUTED_RECIPE_LIMIT.
+    """
+    qnorm = _norm_text(query)
+    if not qnorm:
+        return []
+    try:
+        candidates = conn.execute(
+            "SELECT name, type FROM entity_names WHERE entity_names MATCH ? ORDER BY rank LIMIT ?",
+            (fts_match, _ENTITY_CANDIDATE_LIMIT),
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    claimed: set[str] = set()
+    mentions: list[tuple[int, str, str]] = []  # (first char offset, type, name)
+    for name, etype in candidates:
+        if etype not in ("item", "recipe") or not name:
+            continue
+        norm = _norm_text(str(name))
+        key = f"{etype}:{norm}"
+        if key in claimed or not _name_in_query(norm, qnorm):
+            continue
+        claimed.add(key)
+        mentions.append((qnorm.find(norm), etype, str(name)))
+    if not mentions:
+        return []
+    mentions.sort(key=lambda m: (m[0], -len(m[2])))
+    try:
+        recipes = conn.execute("SELECT id, name, internal_name FROM recipes").fetchall()
+        items = conn.execute(
+            "SELECT code, name, internal_name, bestow_recipes FROM items"
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    by_name: dict[str, list[int]] = {}
+    by_internal: dict[str, list[int]] = {}
+    for rid, rname, internal in recipes:
+        norm = _norm_text(rname)
+        if norm:
+            by_name.setdefault(norm, []).append(rid)
+        if internal:
+            by_internal.setdefault(str(internal).strip(), []).append(rid)
+    items_by_norm: dict[str, tuple] = {}
+    for code, name, internal, bestow in items:
+        items_by_norm.setdefault(_norm_text(name), (code, name, bestow))
+        if internal:
+            items_by_norm.setdefault(_norm_text(str(internal)), (code, name, bestow))
+    matched_codes = [
+        items_by_norm[_norm_text(name)][0]
+        for _pos, etype, name in mentions
+        if etype == "item" and _norm_text(name) in items_by_norm
+    ]
+    # One batched sources read for the matched items (Recipe entries are the
+    # recipes that produce the item).
+    producers: dict[int, list[int]] = {}
+    if matched_codes:
+        keys = [f"item_{code}" for code in matched_codes]
+        placeholders = ",".join("?" * len(keys))
+        try:
+            for key, entries in conn.execute(
+                f"SELECT item_key, entries FROM sources WHERE item_key IN ({placeholders})", keys
+            ):
+                code = int(key.removeprefix("item_"))
+                try:
+                    entry = json.loads(entries or "{}")
+                except ValueError:
+                    continue
+                if entry.get("type") == "Recipe" and entry.get("recipeId"):
+                    producers.setdefault(code, []).append(int(entry["recipeId"]))
+        except sqlite3.Error:
+            producers = {}
+    ids: list[int] = []
+
+    def add(rid) -> None:
+        if rid is None:
+            return
+        rid = int(rid)
+        if rid not in ids and len(ids) < _ROUTED_RECIPE_LIMIT:
+            ids.append(rid)
+
+    for _pos, etype, name in mentions:
+        if etype == "recipe":
+            for rid in by_name.get(_norm_text(name), []):
+                add(rid)
+            continue
+        info = items_by_norm.get(_norm_text(name))
+        if info is None:
+            continue
+        code, _item_name, bestow = info
+        for internal in (bestow or "").split("|"):
+            internal = internal.strip()
+            if internal:
+                for rid in by_internal.get(internal, []):
+                    add(rid)
+        made_by = producers.get(code, [])
+        if len(made_by) <= _MAX_PRODUCER_RECIPES:
+            for rid in made_by:
+                add(rid)
+        for rid in by_name.get(_norm_text(_item_name), []):
+            add(rid)
+    return ids
+
+
 def _corpus_search(store_path: str, args: dict, corpus: str = "full") -> str:
     query = (args.get("query") or "").strip()
     if not query:
@@ -490,13 +641,32 @@ def _corpus_search(store_path: str, args: dict, corpus: str = "full") -> str:
             f"WHERE documents_fts MATCH ? {filt} ORDER BY bm25(documents_fts) LIMIT ?",
             (_SEARCH_SNIPPET, match, k),
         ).fetchall()
+        routed: list[tuple] = []
+        routed_ids = _routed_recipe_ids(conn, query, match)
+        if routed_ids:
+            doc_ids = [f"recipe_{rid}" for rid in routed_ids]
+            placeholders = ",".join("?" * len(doc_ids))
+            by_id = {
+                r[0]: r
+                for r in conn.execute(
+                    "SELECT id, name, tbl, substr(text, 1, ?) FROM documents"
+                    f" WHERE id IN ({placeholders})",
+                    (_SEARCH_SNIPPET, *doc_ids),
+                )
+            }
+            routed = [by_id[did] for did in doc_ids if did in by_id]
     except sqlite3.Error as exc:
         conn.close()
         return f"corpus_search error: {exc}"
     conn.close()
-    if not rows:
+    # Routed exact-name recipe docs lead the hit list; the bm25 hits follow
+    # (deduped by doc id) so a named entity's recipe docs never displace the
+    # lexical ranking of unrelated docs.
+    seen = {r[0] for r in routed}
+    merged = routed + [r for r in rows if r[0] not in seen]
+    if not merged:
         return "0 results."
-    lines = [f"- {did} | {name or did} ({tbl}) | {snippet}" for did, name, tbl, snippet in rows]
+    lines = [f"- {did} | {name or did} ({tbl}) | {snippet}" for did, name, tbl, snippet in merged]
     return f"{len(lines)} results:\n" + "\n".join(lines)
 
 

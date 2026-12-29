@@ -552,9 +552,11 @@ Tools (call to gather more data; up to {max_rounds} rounds):
 3. get_page(title) - full wiki page text by exact title (LIKE fallback lists
    candidates). Best for skill/mechanic prose and for trainer unlock costs
    (a trainer NPC's Training table).
-4. corpus_search(query, k=10) - FTS5 bm25() over the generated corpus. Each hit
-   is cut at 2000 chars; when a hit ends mid-section or the question needs more
-   of one profile, call corpus_get_doc(id) instead of more corpus_search rounds.
+4. corpus_search(query, k=10) - FTS5 bm25() over the generated corpus, plus
+   exact-name per-recipe docs for items/recipes named verbatim in the query
+   (listed first: ingredient names + item codes). Each hit is cut at 2000 chars;
+   when a hit ends mid-section or the question needs more of one profile, call
+   corpus_get_doc(id) instead of more corpus_search rounds.
 5. corpus_get_doc(id) - reassemble a chunked parent: chunk id (or parent id)
    returns the parent plus its chunks. Capped like other tool results.
 6. player_state(character=None, section="summary", query=None, skill=None) - live

@@ -1116,6 +1116,122 @@ def test_corpus_search_tokenizer_and_empty(store):
     assert "corpus_search error:" not in out
 
 
+def _routing_store(tmp_path):
+    """Tiny store for exact-name recipe routing: a scroll item bestowing a
+    recipe, a product item, and a hyphenated name that collides with a shorter
+    item name ('Sugar' inside 'Sugar-Laced')."""
+    root = tmp_path / "routing"
+    cdn = root / "cdn"
+    cdn.mkdir(parents=True)
+    (cdn / "items.json").write_text(
+        json.dumps(
+            {
+                "item_100": {"Name": "Test Scroll", "BestowRecipes": ["TestRecipe"]},
+                "item_101": {"Name": "Test Ingredient", "Value": 5},
+                "item_102": {"Name": "Test Product", "Value": 50},
+                "item_103": {"Name": "Sugar", "BestowRecipes": ["GloopRecipe"]},
+                "item_104": {"Name": "Sugar-Laced Apple", "BestowRecipes": ["SugarAppleRecipe"]},
+                "item_105": {"Name": "Byproduct Thing", "Value": 1},
+                "item_106": {"Name": "Crafted Thing", "Value": 2},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (cdn / "sources_items.json").write_text(
+        json.dumps(
+            {
+                # A generic byproduct made by 5 recipes (> _MAX_PRODUCER_RECIPES):
+                # must not route producer docs. A normal crafted item (1 recipe) does.
+                "item_105": {
+                    "entries": [{"type": "Recipe", "recipeId": 500}] * 5,
+                },
+                "item_106": {"entries": [{"type": "Recipe", "recipeId": 502}]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (cdn / "recipes.json").write_text(
+        json.dumps(
+            {
+                "recipe_500": {
+                    "Name": "Test Product",
+                    "InternalName": "TestRecipe",
+                    "Skill": "Cooking",
+                    "SkillLevelReq": 5,
+                    "Ingredients": [{"ItemCode": 101, "StackSize": 2}],
+                    "ResultItems": [{"ItemCode": 102, "StackSize": 1}],
+                },
+                "recipe_501": {
+                    "Name": "Sugar-Laced Apple",
+                    "InternalName": "SugarAppleRecipe",
+                    "Skill": "Cooking",
+                    "SkillLevelReq": 3,
+                    "Ingredients": [{"ItemCode": 103, "StackSize": 1}],
+                    "ResultItems": [{"ItemCode": 104, "StackSize": 1}],
+                },
+                "recipe_502": {
+                    "Name": "Gloop",
+                    "InternalName": "GloopRecipe",
+                    "Skill": "Cooking",
+                    "SkillLevelReq": 1,
+                    "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
+                    "ResultItems": [],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    db = root / "store.db"
+    build_store(
+        db_path=str(db),
+        cdn_dir=cdn,
+        wiki_dir=root / "no-wiki",
+        session_dir=root / "no-session",
+        glogger_db=root / "none.db",
+    )
+    return db
+
+
+def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(tmp_path, _isolated_wiki_cache):
+    """contract: a question naming recipe scrolls/items gets each named
+    entity's per-recipe docs listed FIRST (ingredient names + the v26
+    'Item codes (…)' line), with the bm25 hits kept behind them — family-level
+    FTS rows alone never carried the per-recipe docs, so answers quoted raw
+    item codes. Exact whole-phrase match only ('Sugar' must not match inside
+    'Sugar-Laced'), and a generic byproduct made by more than
+    _MAX_PRODUCER_RECIPES recipes does not route its producers."""
+    db = _routing_store(tmp_path)
+    out = execute_tool(
+        str(db),
+        "corpus_search",
+        {"query": "What does Test Scroll teach and what are the Test Product ingredients?", "k": 2},
+    )
+    lines = out.splitlines()
+    assert lines[0].endswith("results:")
+    assert lines[1].startswith("- recipe_500 | Test Product (recipes) | ")
+    assert "Test Ingredient x2" in out
+    assert "Item codes (ingredients: 101; results: 102)." in out
+    assert out.count("- recipe_500 |") == 1  # deduped against the bm25 hits
+
+    out2 = execute_tool(
+        str(db), "corpus_search", {"query": "What does Sugar-Laced Apple need?", "k": 2}
+    )
+    lines2 = out2.splitlines()
+    assert lines2[1].startswith("- recipe_501 | Sugar-Laced Apple (recipes) | ")
+    assert "Item codes (ingredients: 103; results: 104)." in out2
+    assert "recipe_502" not in out2  # 'Sugar' does not match inside 'Sugar-Laced'
+
+    # Producer routing: a normal crafted product (1 source recipe) routes its
+    # recipe; a generic byproduct made by > _MAX_PRODUCER_RECIPES does not.
+    out3 = execute_tool(
+        str(db),
+        "corpus_search",
+        {"query": "What produces Byproduct Thing and Crafted Thing?", "k": 2},
+    )
+    assert out3.splitlines()[1].startswith("- recipe_502 | Gloop (recipes) | ")
+    assert "recipe_500" not in out3
+
+
 def test_corpus_search_failures_are_error_strings(tmp_path):
     """Contract: connect-time and query-time sqlite failures are error strings
     (data for the model), never exceptions that abort the loop — the seed call

@@ -123,12 +123,21 @@ test (prove the source is fine) or recording a deliberate contract change
   inserts every doc (`id, type, text, source, tbl, name, keywords, parent_id`)
   stamped with `DOCUMENTS_VERSION` (`documents_version`) — no intermediate artifact, no staleness refusal.
   `corpus_search` is one FTS5 query (`bm25()`-ranked, OR-terms with prefix
-  matching); the hit line keeps its shape (`id | name (table) | snippet`,
-  capped at `_SEARCH_SNIPPET`); `corpus='tool'` filters the SQL-table
-  renderings (`_TOOL_FILTER_TABLES`); `tools._QUERY_STOPWORDS` filters
-  function words query-side only (the FTS index keeps every token), and an
-  all-stopword query keeps its terms rather than matching nothing. Owned by
-  L3's `test_agentic_tools.py` (the `corpus_search` FTS facet).
+  matching) plus exact-name recipe routing: entity names from `entity_names`
+  that appear verbatim in the query (whitespace/case-normalized, word-bounded
+  — `Sugar` does not match inside `Sugar-Laced`) map to their per-recipe docs
+  (recipe scroll `bestow_recipes`, item `sources` Recipe entries, or a
+  same-name recipe) and those `recipe_<id>` docs are listed first, capped at
+  `_ROUTED_RECIPE_LIMIT` and deduped against the FTS hits — the bm25 hits are
+  never displaced, only led. That routing is what puts the v26 recipe docs
+  (ingredient names + `Item codes (…)`) into a multi-item question's seed
+  instead of only family-level wiki rows. The hit line keeps its shape
+  (`id | name (table) | snippet`, capped at `_SEARCH_SNIPPET`);
+  `corpus='tool'` filters the SQL-table renderings (`_TOOL_FILTER_TABLES`);
+  `tools._QUERY_STOPWORDS` filters function words query-side only (the FTS
+  index keeps every token), and an all-stopword query keeps its terms rather
+  than matching nothing. Owned by L3's `test_agentic_tools.py` (the
+  `corpus_search` FTS facet).
 - **Change ⇒** `uv run pytest tests/test_agentic_tools.py`, then
   `mise sql-store` and inspect `corpus_search --corpus full|tool`.
 
