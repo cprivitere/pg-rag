@@ -213,7 +213,7 @@ mise compliance                     # TOS/CoC hard-line scan (alias comp) — al
 mise run todo:fold                  # fold .scratch/inbox/*.md bullets into TODO.md (dedupe/prune, idempotent)
 mise run todo:done -- "text"        # delete shipped TODO entry by unique title/substring match
 mise run hooks:install              # install/verify tracked git hooks (core.hooksPath=.githooks)
-mise run worktree <name>            # create sibling worktree from origin/main + uv sync + print baseline
+mise run worktree <name>            # create worktree (../.herdr/worktrees/pg-rag/<slug>) + uv sync + baseline
 ```
 
 **Build/refresh needs no servers**; only Q&A/eval (`golden*`, `chatui-start`/`chatui`,
@@ -226,7 +226,7 @@ Terms: `GLOSSARY.md`. Loop rationale: `docs/adr/0001-software-factory-loop.md`.
 - **Backlog entry**: one curated open item in `TODO.md` (`- [ ]`, Effort/Impact/Suspects; no `[x]`, no completion narration).
 <<<<<<< HEAD
 - **Inbox capture**: raw `- [ ]` note in local `.scratch/inbox/*.md` (gitignored). Curate via `mise run todo:fold` (dedupe/prune, dated `### Folded YYYY-MM-DD`, idempotent) or by editing `TODO.md` directly. Close out shipped entries with `mise run todo:done -- "text"` (unique match) or by deleting the line. `.github/workflows/todo-fold.yml` can fold on dispatch/schedule and open a docs-only PR when TODO changes.
-- **Ticket**: one independently shippable unit = one worktree + one PR. Cut with `mise run worktree <name>` (sibling worktree, `origin/main` base, `uv sync`, prints baseline).
+- **Ticket**: one independently shippable unit = one worktree + one PR. Cut with `mise run worktree <name>` (`../.herdr/worktrees/pg-rag/<slug>`, glogger layout; `origin/main` base, `uv sync`, prints baseline).
 - **Worker orchestration**: one owner per ticket/worktree. Worker reads `AGENTS.md` + ticket/spec, edits only in-scope files, runs gates (`mise run lint:fast` + required tests), commits own hunks, opens PR, reports. Parent reviews/merges.
 - **PRs**: non-draft PRs targeting `main` that touch only `*.md` files auto-merge after green `CI` (docs-automerge workflow). All other PRs stop for an explicit merge instruction.
 

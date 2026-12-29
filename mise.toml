@@ -341,7 +341,7 @@ description = "Install/verify tracked git hooks (core.hooksPath=.githooks)"
 run = "uv run python scripts/setup_hooks.py"
 
 [tasks.worktree]
-description = "Create a sibling worktree + uv sync + print cut baseline"
+description = "Create a worktree (../.herdr/worktrees/pg-rag/<slug>) + uv sync + print cut baseline"
 run = "uv run python scripts/new_worktree.py"
 
 [tools]
