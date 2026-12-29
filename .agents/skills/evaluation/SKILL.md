@@ -68,15 +68,15 @@ Each file:
   files.
   The 2026-10-11 batch went 54 → 58 files at roughly the same wall time (the
   focused cases are 1-2 rounds each).
-- **Former residuals recovered (2026-10-13, `data/golden/FLAKY.txt`).** After the split
+- **Former residuals recovered (2026-10-13).** After the split
   and the `corpus_search` snippet fix (400 → 1000 chars, later 2000 with `corpus_get_doc` for the tail; see the retrieval
   skill), `dungcrafting-*`, `royal-jelly-*` and both audit cases pass in both
   gate modes. `gardening-basics` and `gardening-trainers-and-fertilizer` recovered
   via the loop's tool-choice guidance (`_SCHEMA_SUMMARY` prescribes the trainer-list
   SQL, the `sources`-table acquisition query, and the skill-profile synergy lookup) —
   all pass in both gate modes plus inside full `mise golden` runs. If one reflakes,
-  re-list it in `data/golden/FLAKY.txt` with fresh log evidence; do **not** "fix" a
-  passing case by weakening its facts.
+  `mise golden-flaky` picks it up again once its recent miss-share passes 50% in
+  `data/golden/history.jsonl`; do **not** "fix" a passing case by weakening its facts.
 
 ## Running it (LLM only — goldens stay local, never in CI)
 
@@ -106,7 +106,7 @@ stay local by decision and do not run in CI (they need LLM :8080).
 - `mise golden-type <type...>` — run one type's subset (one or more types,
   comma-joined into a single `--type` run).
 - `mise golden-flaky` / `mise golden-flaky-list` — focus on ids whose recent-10
-  miss-share exceeds 50% (plus manual `data/golden/FLAKY.txt`), or audit every
+  miss-share exceeds 50% (history is the single source), or audit every
   id's share. Every run appends a `{id, missing, missing_facts, query_type,
   attempt_n, ts}` record to `data/golden/history.jsonl` (an accumulating ledger,
   not a build output).

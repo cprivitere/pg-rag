@@ -349,10 +349,11 @@ test (prove the source is fine) or recording a deliberate contract change
   `golden-flaky`/`golden-flaky-list`): rerun named case(s); every run appends
   one `{id, missing, missing_facts, query_type, attempt_n, ts}` record to
   `data/golden/history.jsonl`; `flaky` selects ids whose recent-10 miss-share
-  exceeds 50% (plus manual entries in `data/golden/FLAKY.txt`); `list` audits
-  shares. `--type` takes a comma-separated subset of the golden types
-  (`recipe,entity`), which is how `mise golden-type recipe entity` passes
-  multiple types in one `uv run` task (no PowerShell loop).
+  exceeds 50% (history is the single source — there is no manual FLAKY.txt
+  list; a stray file is ignored); `list` audits shares. `--type` takes a
+  comma-separated subset of the golden types (`recipe,entity`), which is how
+  `mise golden-type recipe entity` passes multiple types in one `uv run` task
+  (no PowerShell loop).
   `history.jsonl` is an accumulating ledger, **not a build output** —
   its tests use tmp paths only. Note: the classic harness's offline rerun and
   xfail-gate tests were deleted with the dense path: the run/record path is

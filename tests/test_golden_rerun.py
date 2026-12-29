@@ -1,8 +1,8 @@
 """`scripts/golden_rerun.py` selection filters (`--selection list` / `flaky`).
 
 contract: both filters report only ids that still have a golden file —
-`data/golden/history.jsonl` is append-only and `FLAKY.txt` outlives deletions,
-so a deleted id must not read (or print) as flaky; history tests use tmp paths
+`data/golden/history.jsonl` is append-only and outlives deletions, so a
+deleted id must not read (or print) as flaky; history tests use tmp paths
 only (TEST_CONTRACTS L6). `--type` accepts a comma-separated subset of the
 golden types, which is how `mise golden-type recipe entity` runs both types in
 one plain `uv run` task (no PowerShell loop).
@@ -29,14 +29,24 @@ def test_audit_rows_skips_ids_without_a_golden_file(tmp_path, monkeypatch):
 def test_flaky_ids_skips_ids_without_a_golden_file(tmp_path, monkeypatch):
     monkeypatch.setattr(golden_rerun, "GOLDEN_DIR", tmp_path)
     (tmp_path / "kept.json").write_text("{}", encoding="utf8")
-    manual = tmp_path / "FLAKY.txt"
-    manual.write_text("deleted\n", encoding="utf8")
     history = [
         {"id": "kept", "missing": True, "ts": "2026-01-01T00:00:00+00:00"},
         {"id": "deleted", "missing": True, "ts": "2026-01-02T00:00:00+00:00"},
     ]
-    ids = golden_rerun.flaky_ids(history, manual_file=manual, explicit_manual=True)
-    assert ids == ["kept"]
+    assert golden_rerun.flaky_ids(history) == ["kept"]
+
+
+def test_flaky_ids_is_history_only(tmp_path, monkeypatch):
+    """Manual-list retirement contract: a stray data/golden/FLAKY.txt with no
+    matching history ratio selects nothing (history is the single source)."""
+    monkeypatch.setattr(golden_rerun, "GOLDEN_DIR", tmp_path)
+    (tmp_path / "kept.json").write_text("{}", encoding="utf8")
+    (tmp_path / "FLAKY.txt").write_text("kept\n", encoding="utf8")
+    (tmp_path / "history.jsonl").write_text(
+        '{"id": "kept", "missing": false, "ts": "2026-01-01T00:00:00+00:00"}\n',
+        encoding="utf8",
+    )
+    assert golden_rerun.flaky_ids() == []
 
 
 def test_type_filter_accepts_comma_separated_types():
