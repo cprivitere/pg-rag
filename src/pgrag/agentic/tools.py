@@ -317,8 +317,11 @@ def _find_entities(store_path: str, args: dict) -> str:
         return "find_entities error: missing required argument 'query'."
     # Fold apostrophe variants before FTS5 MATCH (same reason as _fts_query:
     # U+02BC is a Unicode letter, so an unfolded variant is one term that
-    # never matches the indexed ASCII-apostrophe name).
-    query = query.translate(_APOSTROPHE_MAP)
+    # never matches the indexed ASCII-apostrophe name), then split on the
+    # folded apostrophe: FTS5 rejects a bare `'` as a query syntax error
+    # (which would force the exact-phrase fallback and drop OR operators),
+    # while unicode61 indexes the apostrophe as a token separator anyway.
+    query = query.translate(_APOSTROPHE_MAP).replace("'", " ")
     etype = _text_arg(args, "type") or None
     try:
         conn = _conn(store_path)

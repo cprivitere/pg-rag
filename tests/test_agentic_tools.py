@@ -1461,9 +1461,13 @@ def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(
     # matches the indexed ASCII-apostrophe name (no candidate -> no route).
     assert routed("What does Gasu\u02bcum teach?") == [507]
     assert tools._fts_query("Gasu\u02bcum") == tools._fts_query("Gasu'um")
-    # find_entities folds the same variants before entity_names MATCH.
+    # find_entities folds the same variants before entity_names MATCH; the
+    # folded apostrophe splits into tokens instead of becoming a bare `'`
+    # (FTS5 syntax error -> exact-phrase fallback would drop the OR operator).
     found = execute_tool(str(db), "find_entities", {"query": "Gasu\u02bcum"})
     assert "item — Gasu'um" in found
+    either = execute_tool(str(db), "find_entities", {"query": "Gasu\u02bcum OR Lace"})
+    assert "item — Gasu'um" in either and "item — Lace" in either
 
     # An item's internal alias, distinct from every display name, routes on
     # its own ('SecretSalveAlias' -> item_114 Salve -> recipe_506).
