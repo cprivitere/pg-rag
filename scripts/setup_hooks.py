@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOKS_DIR = ROOT / ".githooks"
-EXPECTED_HOOKS = ("pre-commit", "commit-msg", "pre-push", "post-merge", "post-rewrite")
+EXPECTED_HOOKS = ("pre-commit", "commit-msg", "pre-push")
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:

@@ -1,0 +1,62 @@
+name: Todo fold
+
+# Folds .scratch/inbox bullets into TODO.md and opens a docs-only PR when
+# changes result. Inbox is normally gitignored/local; this workflow is useful
+# when inbox files are present in the checked-out ref or for manual fold runs.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 9 * * 1" # weekly Monday 09:17 UTC
+
+permissions: {}
+
+concurrency:
+  group: todo-fold
+  cancel-in-progress: false
+
+jobs:
+  fold:
+    name: Fold inbox into TODO
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push docs-only branch
+      pull-requests: write # open docs-only PR
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Run todo fold
+        id: fold
+        run: |
+          set -euo pipefail
+          uv run python scripts/todo_fold.py --todo TODO.md --inbox .scratch/inbox
+          if git diff --quiet -- TODO.md; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Open docs-only PR
+        if: steps.fold.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          branch="docs/todo-fold-$(date -u +%Y%m%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+          git switch -c "$branch"
+          git add -- TODO.md
+          git commit -m "docs: fold inbox into TODO"
+          git push -u origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "docs: fold inbox into TODO" \
+            --body "Automated TODO fold (docs-only)."
