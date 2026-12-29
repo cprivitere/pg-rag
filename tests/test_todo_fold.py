@@ -138,3 +138,50 @@ def test_missing_inbox_is_noop(tmp_path: Path) -> None:
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "nothing to fold" in proc.stdout.lower()
+
+
+def test_done_deletes_unique_matching_entry(tmp_path: Path) -> None:
+    todo = tmp_path / "TODO.md"
+    _write(
+        todo,
+        "# Backlog\n\n## Open\n\n"
+        "- [ ] **Stall/work-order pricing surface** — x. **Effort:** L **Impact:** medium — Suspects: a\n"
+        "- [ ] **Ingredient-name routing for multi-item recipe pricing questions** — y. **Effort:** M **Impact:** medium — Suspects: b\n",
+    )
+
+    proc = _run("--todo", str(todo), "--done", "work-order pricing", cwd=tmp_path)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    out = todo.read_text(encoding="utf-8")
+    assert "Stall/work-order pricing surface" not in out
+    assert "Ingredient-name routing" in out
+    assert "removed 1 entry" in proc.stdout.lower()
+
+
+def test_done_errors_on_ambiguous_match(tmp_path: Path) -> None:
+    todo = tmp_path / "TODO.md"
+    _write(
+        todo,
+        "# Backlog\n\n## Open\n\n"
+        "- [ ] **Alpha thing** — x. **Effort:** S **Impact:** low — Suspects: a\n"
+        "- [ ] **Alpha other** — y. **Effort:** S **Impact:** low — Suspects: b\n",
+    )
+
+    proc = _run("--todo", str(todo), "--done", "alpha", cwd=tmp_path)
+
+    assert proc.returncode == 1
+    assert "be more specific" in proc.stderr.lower()
+    assert "Alpha thing" in todo.read_text(encoding="utf-8")
+
+
+def test_done_errors_when_missing(tmp_path: Path) -> None:
+    todo = tmp_path / "TODO.md"
+    _write(
+        todo,
+        "# Backlog\n\n## Open\n\n- [ ] **Existing** — keep. **Effort:** S **Impact:** low — Suspects: x\n",
+    )
+
+    proc = _run("--todo", str(todo), "--done", "nope", cwd=tmp_path)
+
+    assert proc.returncode == 1
+    assert "no todo entry matches" in proc.stderr.lower()

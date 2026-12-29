@@ -153,6 +153,55 @@ def apply_fold(todo_path: Path, new_todo: str, rewrites: dict[Path, str | None])
             _write_text(path, new_text)
 
 
+def _entry_title(text: str) -> str:
+    m = re.search(r"\*\*(.+?)\*\*", text)
+    return m.group(1) if m else text
+
+
+def find_done_matches(todo_text: str, needle: str) -> list[str]:
+    """Return TODO bullets whose title or full text contains needle (case-insensitive)."""
+    key = _normalize(needle)
+    if not key:
+        return []
+    matches: list[str] = []
+    for bullet in _parse_bullets(todo_text):
+        hay = _normalize(_entry_title(bullet)) + "\n" + _normalize(bullet)
+        if key in hay:
+            matches.append(bullet)
+    return matches
+
+
+def apply_done(todo_path: Path, needle: str) -> tuple[str, list[str]]:
+    """Delete uniquely matched TODO entry. Returns (status, matches)."""
+    todo_text = _read_text(todo_path) if todo_path.exists() else ""
+    matches = find_done_matches(todo_text, needle)
+    if len(matches) != 1:
+        return ("ambiguous" if matches else "missing"), matches
+
+    target = matches[0]
+    kept: list[str] = []
+    removed = False
+    for line in todo_text.splitlines():
+        m = BULLET_RE.match(line)
+        if not removed and m and m.group("text").strip() == target:
+            removed = True
+            continue
+        kept.append(line)
+    # Collapse extra blank lines left by deletion.
+    collapsed: list[str] = []
+    blank = 0
+    for line in kept:
+        if line.strip() == "":
+            blank += 1
+            if blank > 2:
+                continue
+        else:
+            blank = 0
+        collapsed.append(line)
+    _write_text(todo_path, "\n".join(collapsed).rstrip("\n") + "\n")
+    return "deleted", matches
+
+
 def _git(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", *args],
@@ -218,10 +267,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--pr", action="store_true", help="Open a docs-only PR with the folded TODO"
     )
+    parser.add_argument(
+        "--done",
+        metavar="TEXT",
+        help="Delete the uniquely matching TODO entry (title/substring match; errors on 0 or >1 matches)",
+    )
     args = parser.parse_args(argv)
 
     inbox = args.inbox if args.inbox.is_absolute() else (ROOT / args.inbox)
     todo = args.todo if args.todo.is_absolute() else (ROOT / args.todo)
+
+    if args.done:
+        status, matches = apply_done(todo, args.done)
+        if status == "deleted":
+            print("todo-done: removed 1 entry")
+            print(f"  - {_entry_title(matches[0])}")
+            return 0
+        if status == "ambiguous":
+            sys.stderr.write(
+                f"todo-done: {len(matches)} entries match {args.done!r}; be more specific\n"
+            )
+            for m in matches:
+                sys.stderr.write(f"  - {_entry_title(m)}\n")
+            return 1
+        sys.stderr.write(f"todo-done: no TODO entry matches {args.done!r}\n")
+        return 1
 
     new_todo, rewrites, added = plan_fold(inbox, todo, today=args.today)
 

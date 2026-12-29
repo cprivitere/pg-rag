@@ -181,7 +181,7 @@ Python ≥3.15, managed with `uv`. `mise tasks` lists everything. The
 `lint:ruff-format`, `lint:yaml`, `lint:shell`, `lint:markdown`,
 `lint:markdown-push`, `lint:drift`, `lint:exec-bit`, `lint:parity`,
 `lint:parity-push`, `lint:commit`, `lint:fast`, `lint`, `lint:full`,
-`format`, `lint-all`, `todo:fold`, `hooks:install`, `worktree`. Service
+`format`, `lint-all`, `todo:fold`, `todo:done`, `hooks:install`, `worktree`. Service
 tasks (`llm-start`, `llm-stop`, `chatui-start`, `chatui-stop`) run
 `scripts/services.py`; the `.mise/tasks/` directory is gone.
 
@@ -211,6 +211,7 @@ uv run pytest                       # offline test suite
 mise drift                          # check docs/skills against the repo (alias dc)
 mise compliance                     # TOS/CoC hard-line scan (alias comp) — also step 1 of mise test
 mise run todo:fold                  # fold .scratch/inbox/*.md bullets into TODO.md (dedupe/prune, idempotent)
+mise run todo:done -- "text"        # delete shipped TODO entry by unique title/substring match
 mise run hooks:install              # install/verify tracked git hooks (core.hooksPath=.githooks)
 mise run worktree <name>            # create sibling worktree from origin/main + uv sync + print baseline
 ```
@@ -223,7 +224,7 @@ mise run worktree <name>            # create sibling worktree from origin/main +
 Terms: `GLOSSARY.md`. Loop rationale: `docs/adr/0001-software-factory-loop.md`.
 
 - **Backlog entry**: one curated open item in `TODO.md` (`- [ ]`, Effort/Impact/Suspects; no `[x]`, no completion narration).
-- **Inbox capture**: raw `- [ ]` note in local `.scratch/inbox/*.md` (gitignored). Curate via `mise run todo:fold` (dedupe/prune, dated `### Folded YYYY-MM-DD`, idempotent) or by editing `TODO.md` directly.
+- **Inbox capture**: raw `- [ ]` note in local `.scratch/inbox/*.md` (gitignored). Curate via `mise run todo:fold` (dedupe/prune, dated `### Folded YYYY-MM-DD`, idempotent) or by editing `TODO.md` directly. Close out shipped entries with `mise run todo:done -- "text"` (unique match) or by deleting the line.
 - **Ticket**: one independently shippable unit = one worktree + one PR. Cut with `mise run worktree <name>` (sibling worktree, `origin/main` base, `uv sync`, prints baseline).
 - **Worker orchestration**: one owner per ticket/worktree. Worker reads `AGENTS.md` + ticket/spec, edits only in-scope files, runs gates (`mise run lint:fast` + required tests), commits own hunks, opens PR, reports. Parent reviews/merges.
 - **PRs**: non-draft PRs targeting `main` that touch only `*.md` files auto-merge after green `CI` (docs-automerge workflow). All other PRs stop for an explicit merge instruction.
@@ -473,9 +474,9 @@ a review round.
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **697 collected / 86 deselected / 611 default** (asserted by `mise drift`
+  **700 collected / 86 deselected / 614 default** (asserted by `mise drift`
   against a real collection) — the 85 being 16 data-heavy tests + the 69
-  parametrized golden cases, so the default offline run leaves **611** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **614** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over
