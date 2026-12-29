@@ -328,6 +328,10 @@ run = [
   "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#.venv\"",
 ]
 
+[tasks."todo:fold"]
+description = "Fold .scratch/inbox/*.md bullets into TODO.md (dedupe/prune, idempotent)"
+run = "uv run python scripts/todo_fold.py"
+
 [tools]
 python = "latest"
 # Node backs the `npm:`-shimmed CLIs below (markdownlint-cli2) — mise's npm
