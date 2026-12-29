@@ -181,7 +181,7 @@ Python ≥3.15, managed with `uv`. `mise tasks` lists everything. The
 `lint:ruff-format`, `lint:yaml`, `lint:shell`, `lint:markdown`,
 `lint:markdown-push`, `lint:drift`, `lint:exec-bit`, `lint:parity`,
 `lint:parity-push`, `lint:commit`, `lint:fast`, `lint`, `lint:full`,
-`format`, `lint-all`, `todo:fold`. Service
+`format`, `lint-all`, `todo:fold`, `hooks:install`. Service
 tasks (`llm-start`, `llm-stop`, `chatui-start`, `chatui-stop`) run
 `scripts/services.py`; the `.mise/tasks/` directory is gone.
 
@@ -211,6 +211,7 @@ uv run pytest                       # offline test suite
 mise drift                          # check docs/skills against the repo (alias dc)
 mise compliance                     # TOS/CoC hard-line scan (alias comp) — also step 1 of mise test
 mise run todo:fold                  # fold .scratch/inbox/*.md bullets into TODO.md (dedupe/prune, idempotent)
+mise run hooks:install              # install/verify tracked git hooks (core.hooksPath=.githooks)
 ```
 
 **Build/refresh needs no servers**; only Q&A/eval (`golden*`, `chatui-start`/`chatui`,
@@ -403,9 +404,9 @@ discovered at startup, so a freshly written skill answers `Unknown skill` until 
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **690 collected / 85 deselected / 605 default** (asserted by `mise drift`
+  **693 collected / 85 deselected / 608 default** (asserted by `mise drift`
   against a real collection) — the 85 being 16 data-heavy tests + the 69
-  parametrized golden cases, so the default offline run leaves **605** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **608** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over
@@ -486,9 +487,12 @@ file type this repo ships.
   the working tree clean, cover every documented tree (including its two
   self-exclusions), report a planted violation in each family, and warn loudly
   when skipped. `mise compliance` (alias `comp`) runs it standalone, `mise test`
-  runs it before pytest, `.githooks/pre-push` runs it on a provisioned
-  checkout (`core.hooksPath=.githooks` is local config — a fresh clone re-sets
-  it), and CI `checks` runs it on every push to `main`/PR.
+  runs it before pytest, tracked `.githooks/` run the local gate flow on a
+  provisioned checkout (`pre-commit` lint:fast, `commit-msg` prefix warn,
+  `pre-push` compliance, `post-merge`/`post-rewrite` todo:fold — fail-open
+  where required). Install/verify with `mise run hooks:install`
+  (`core.hooksPath=.githooks` is local config — a fresh clone re-sets it),
+  and CI `checks` runs it on every push to `main`/PR.
 - **Key suites** (from `tests/`): `test_documents.py` (doc shape),
   `test_chunking.py`, `test_llm.py`/`test_connectivity.py` (LLM client SSE +
   server errors), `test_agentic_tools.py`/`test_agentic_loop.py` (the six

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Pre-commit: fast local gate. Fail-open when tooling is unavailable.
+if [ "${PG_SKIP_HOOKS:-0}" = "1" ]; then
+    echo "[pre-commit] PG_SKIP_HOOKS=1 — skipped" >&2
+    exit 0
+fi
+if ! command -v mise >/dev/null 2>&1; then
+    echo "[pre-commit] mise not found — skipping lint:fast" >&2
+    exit 0
+fi
+echo "[pre-commit] mise run lint:fast"
+mise run lint:fast
