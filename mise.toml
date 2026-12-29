@@ -319,18 +319,22 @@ run = [
 alias = "fo"
 
 [tasks.lint-all]
-description = "All local linters: ruff, format-check, yaml, shell hook, markdown (full tree)"
+description = "All local linters: ruff, format-check, yaml, shell hooks, markdown (full tree)"
 run = [
   "ruff check src scripts tests",
   "ruff format --check src scripts tests",
   "yamllint .github",
-  "shellcheck .githooks/pre-push",
+  "shellcheck .githooks/*",
   "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#.venv\"",
 ]
 
 [tasks."todo:fold"]
 description = "Fold .scratch/inbox/*.md bullets into TODO.md (dedupe/prune, idempotent)"
 run = "uv run python scripts/todo_fold.py"
+
+[tasks."hooks:install"]
+description = "Install/verify tracked git hooks (core.hooksPath=.githooks)"
+run = "uv run python scripts/setup_hooks.py"
 
 [tools]
 python = "latest"
