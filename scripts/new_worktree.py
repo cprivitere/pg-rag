@@ -37,8 +37,10 @@ def default_path(name: str) -> Path:
 def _resolve_path(name: str, path: Path | None) -> Path:
     target = path if path else default_path(name)
     if not target.is_absolute():
-        target = (ROOT / target).resolve()
-    return target
+        target = ROOT / target
+    # Resolve unconditionally: registered-worktree comparison and the CLI
+    # `--path` given with `..`/symlinks must name the same file.
+    return target.resolve()
 
 
 def remove(name: str, branch: str | None = None, path: Path | None = None) -> int:

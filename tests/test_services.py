@@ -937,6 +937,12 @@ def test_logs_and_tail_actions_work_cross_platform(monkeypatch, tmp_path, capsys
     assert "second" in out and "third" in out
     assert "first" not in out
 
+    # --lines 0 prints nothing (follow-only); negative is rejected.
+    assert services.main(["tail", "--lines", "0", "--no-follow"]) == 0
+    assert capsys.readouterr().out == ""
+    assert services.main(["tail", "--lines", "-1", "--no-follow"]) == 1
+    assert "--lines must be >= 0" in capsys.readouterr().out
+
     assert services.main(["tail", "missing.log", "--no-follow"]) == 1
     assert "cannot tail" in capsys.readouterr().out
 

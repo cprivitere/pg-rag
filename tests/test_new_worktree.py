@@ -79,6 +79,55 @@ def test_remove_worktree_and_branch(tmp_path: Path, monkeypatch, capsys) -> None
     assert _git(repo, "branch", "--list", "ticket-1").stdout.strip() == ""
 
 
+def test_remove_deletes_branch_merged_into_origin_main_when_head_trails(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """The shared checkout's HEAD lags origin/main, so plain `git branch -d`
+    would refuse a branch merged there. `--remove` force-deletes the branch
+    when it is an ancestor of origin/main, and leaves a genuinely unmerged
+    branch in place with a message."""
+    repo = _init_repo(tmp_path)
+    monkeypatch.setattr(new_worktree, "ROOT", repo)
+
+    # Merged ticket: branch has a commit ahead of local main, recorded as
+    # origin/main (the local HEAD stays at the base commit).
+    assert new_worktree.main(["merged-ticket", "--base", "HEAD", "--no-sync"]) == 0
+    wt = tmp_path / ".herdr" / "worktrees" / "repo" / "merged-ticket"
+    (wt / "file.txt").write_text("x\n", encoding="utf-8")
+    assert _git(wt, "add", "file.txt").returncode == 0
+    assert _git(wt, "commit", "-m", "ticket commit").returncode == 0
+    ticket_sha = _git(wt, "rev-parse", "HEAD").stdout.strip()
+    assert _git(repo, "update-ref", "refs/remotes/origin/main", ticket_sha).returncode == 0
+
+    assert new_worktree.main(["merged-ticket", "--remove"]) == 0
+    assert _git(repo, "branch", "--list", "merged-ticket").stdout.strip() == ""
+
+    # Unmerged ticket: the worktree goes, the branch survives the `-d` refusal.
+    assert new_worktree.main(["open-ticket", "--base", "HEAD", "--no-sync"]) == 0
+    wt2 = tmp_path / ".herdr" / "worktrees" / "repo" / "open-ticket"
+    (wt2 / "file2.txt").write_text("y\n", encoding="utf-8")
+    assert _git(wt2, "add", "file2.txt").returncode == 0
+    assert _git(wt2, "commit", "-m", "unmerged").returncode == 0
+
+    assert new_worktree.main(["open-ticket", "--remove"]) == 0
+    out = capsys.readouterr().out
+    assert "left in place" in out
+    assert "open-ticket" in _git(repo, "branch", "--list", "open-ticket").stdout
+
+
+def test_remove_resolves_absolute_path_with_dotdot(tmp_path: Path, monkeypatch) -> None:
+    """An absolute --path carrying `..` must still match the registered
+    worktree path (both sides resolved before comparison)."""
+    repo = _init_repo(tmp_path)
+    monkeypatch.setattr(new_worktree, "ROOT", repo)
+    wt = tmp_path / "wt"
+    assert new_worktree.main(["relticket", "--base", "HEAD", "--no-sync", "--path", str(wt)]) == 0
+    (tmp_path / "dummy").mkdir()
+
+    assert new_worktree.remove("relticket", path=tmp_path / "dummy" / ".." / "wt") == 0
+    assert not wt.exists()
+
+
 def test_remove_missing_worktree_is_reported_without_error(tmp_path: Path, monkeypatch, capsys):
     """Removing an already-gone worktree is an idempotent cleanup (the branch,
     if any, is still deleted); a path that exists but is not a registered

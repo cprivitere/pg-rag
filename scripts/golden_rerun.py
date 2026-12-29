@@ -389,7 +389,7 @@ def main() -> int | None:
         help="run only goldens with <= N fact groups (weight cap)",
     )
     args = parser.parse_args()
-    if args.type:
+    if args.type is not None:
         try:
             args.type = _parse_types(args.type)
         except ValueError as exc:

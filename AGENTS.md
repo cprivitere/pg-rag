@@ -373,8 +373,9 @@ a review round.
   `chatui-start`/`chatui-stop`, `status`, `debug-llm`/`chatui`, and the
   `logs`/`tail-llm` viewers (`services.py logs` / `services.py tail llm.log`).
   The manager is cross-platform (the deleted `.mise/tasks/*.ps1` launchers were
-  Windows-only) and every task is a plain `uv run python …`, so the whole task
-  set runs on Windows and POSIX (`golden-type` included — no pwsh dependency).
+  Windows-only) and no task in `mise.toml` uses a PowerShell task shell
+  (`logs`/`tail-llm` are `services.py` actions, `golden-type` passes a
+  comma-separated `--type`), so every task runs on Windows and POSIX.
   No-console contract: background services must pop no console — including
   grandchildren (`uv` spawning `python` does not inherit the flags on Windows).
   `start` waits for the service's health probe (llama-server binds its port
@@ -409,9 +410,9 @@ a review round.
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **712 collected / 86 deselected / 626 default** (asserted by `mise drift`
+  **720 collected / 86 deselected / 634 default** (asserted by `mise drift`
   against a real collection) — the 86 being 16 data-heavy tests + the 70
-  parametrized golden cases, so the default offline run leaves **626** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **634** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over

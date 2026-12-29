@@ -8,6 +8,7 @@ golden types, which is how `mise golden-type recipe entity` runs both types in
 one plain `uv run` task (no PowerShell loop).
 """
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -47,3 +48,14 @@ def test_type_filter_accepts_comma_separated_types():
         golden_rerun._parse_types("recipe,bogus")
     with pytest.raises(ValueError, match="unknown --type"):
         golden_rerun._parse_types(" , ")
+
+
+def test_cli_rejects_empty_or_unknown_type(monkeypatch):
+    """`--type ""` / `--type bogus` must be a parser error (exit 2), not a
+    silent zero-golden run — `if args.type:` would let the empty string through
+    and `type in ""` matches nothing."""
+    for raw in ("", "bogus"):
+        monkeypatch.setattr(sys, "argv", ["golden_rerun.py", "--selection", "list", "--type", raw])
+        with pytest.raises(SystemExit) as exc:
+            golden_rerun.main()
+        assert exc.value.code == 2

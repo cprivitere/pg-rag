@@ -27,6 +27,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -588,7 +589,12 @@ def list_logs() -> int:
 def tail_log(name: str = "llm.log", lines: int = 20, follow: bool = True) -> int:
     """Print the last ``lines`` of a log under LOG_DIR, then follow it like
     ``tail -f`` until Ctrl-C (`mise tail-llm`; Windows and POSIX). A bare name
-    with no suffix gets ``.log`` appended (``tail llm`` == ``tail llm.log``)."""
+    with no suffix gets ``.log`` appended (``tail llm`` == ``tail llm.log``).
+    The tail is read through a bounded deque (never the whole file); ``lines=0``
+    prints nothing and follows from the current end."""
+    if lines < 0:
+        print(f"(cannot tail: --lines must be >= 0, got {lines})")
+        return 1
     path = Path(name)
     if not path.is_absolute():
         path = LOG_DIR / path
@@ -596,10 +602,13 @@ def tail_log(name: str = "llm.log", lines: int = 20, follow: bool = True) -> int
         path = path.with_suffix(".log")
     try:
         with path.open("r", encoding="utf-8", errors="replace") as fh:
-            for line in fh.readlines()[-lines:]:
-                print(line, end="", flush=True)
+            if lines:
+                for line in deque(fh, maxlen=lines):
+                    print(line, end="", flush=True)
             if not follow:
                 return 0
+            if not lines:
+                fh.seek(0, os.SEEK_END)
             try:
                 while True:
                     chunk = fh.readline()

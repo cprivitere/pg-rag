@@ -382,21 +382,32 @@ def test_the_ownership_parser_follows_the_convention_not_the_markup(tmp_path, mo
     assert "every test file is owned by exactly one layer" in capsys.readouterr().out
 
 
-def test_stale_golden_count_anchor_is_drift(tmp_path, monkeypatch, capsys):
-    """A doc narrating the full-run count ("all N files", "full N-case run") that
-    quotes a stale total is drift — the prose class that drifted silently when
-    goldens were added (pyproject's long marker is checked separately)."""
+@pytest.mark.parametrize(
+    ("rel", "phrase", "label"),
+    [
+        ("AGENTS.md", "all 99 files", "all N files"),
+        ("AGENTS.md", "full 99-case run", "full N-case run/set"),
+        (".agents/skills/evaluation/SKILL.md", "all 99 files", "all N files"),
+        (".agents/skills/evaluation/SKILL.md", "full 99-case set", "full N-case run/set"),
+        ("docs/TEST_CONTRACTS.md", "full 99-case set", "full N-case run/set"),
+        ("docs/LLM_MODEL_WIRING.md", "current 99-case gate", "current N-case gate"),
+    ],
+)
+def test_stale_golden_count_anchor_is_drift(tmp_path, monkeypatch, capsys, rel, phrase, label):
+    """Each prose golden-count anchor in each scanned doc is checked: a stale
+    quoted total reports the anchor label and the file (a mutant dropping any
+    pattern or scanned file survives otherwise)."""
     root = _clean_tree(tmp_path)
-    agents = root / "AGENTS.md"
-    agents.write_text(
-        agents.read_text(encoding="utf-8") + "\nrun all 99 files; full 99-case run\n",
-        encoding="utf-8",
-    )
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    existing = target.read_text(encoding="utf-8") if target.exists() else ""
+    target.write_text(existing + f"\n{phrase}\n", encoding="utf-8")
     monkeypatch.setattr(cd, "ROOT", root)
     assert cd.main() == 1
     out = capsys.readouterr().out
     assert "golden count anchors stale" in out
-    assert "AGENTS.md" in out
+    assert label in out
+    assert target.name in out
 
 
 def test_stale_pyproject_long_marker_count_is_drift(tmp_path, monkeypatch, capsys):

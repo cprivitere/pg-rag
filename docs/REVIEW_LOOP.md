@@ -54,7 +54,7 @@ frozen range.
 ## Risk classes (small-ticket lane)
 
 Risk classes (any touched path in class => not small-ticket): store/schema/ingest
-(`src/pgrag/agentic/store.py`, `glogger.py`, `session.py`, `build_sqlstore.py`,
+(`src/pgrag/agentic/store.py`, `glogger.py`, `session.py`,
 `scripts/build_sqlstore.py`, `scripts/sync_glogger.py`), retrieval/agentic loop
 (`src/pgrag/agentic/loop.py`, `tools.py`, `eval.py`), document/corpus build
 (`src/pgrag/documents/`, `scripts/build_sqlstore.py`), CI/gates/release/workflows
