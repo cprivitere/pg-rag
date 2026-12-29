@@ -315,6 +315,13 @@ def _find_entities(store_path: str, args: dict) -> str:
     query = _text_arg(args, "query")
     if not query:
         return "find_entities error: missing required argument 'query'."
+    # Fold apostrophe variants before FTS5 MATCH (same reason as _fts_query:
+    # U+02BC is a Unicode letter, so an unfolded variant is one term that
+    # never matches the indexed ASCII-apostrophe name), then split on the
+    # folded apostrophe: FTS5 rejects a bare `'` as a query syntax error
+    # (which would force the exact-phrase fallback and drop OR operators),
+    # while unicode61 indexes the apostrophe as a token separator anyway.
+    query = query.translate(_APOSTROPHE_MAP).replace("'", " ")
     etype = _text_arg(args, "type") or None
     try:
         conn = _conn(store_path)
@@ -458,6 +465,25 @@ def _get_page(store_path: str, args: dict) -> str:
     return f"# {row[0]}\n{text}"
 
 
+# Apostrophe-like characters a model or wiki may emit in an entity name:
+# curly single quotes (U+2018-U+201B), modifier letter apostrophe (U+02BC),
+# acute accent (U+00B4), prime (U+2032) and fullwidth apostrophe (U+FF07).
+# Folded before FTS tokenization too: Python's \w treats U+02BC as a letter
+# (one unsplit term) while SQLite's unicode61 splits ASCII apostrophes.
+_APOSTROPHE_MAP = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u02bc": "'",
+        "\u00b4": "'",
+        "\u2032": "'",
+        "\uff07": "'",
+    }
+)
+
+
 def _fts_query(query: str) -> str:
     """FTS5 MATCH expression for a natural-language query.
 
@@ -466,11 +492,13 @@ def _fts_query(query: str) -> str:
     inflections rank. Query-side stopwords are dropped (the index keeps every
     token); a query made only of them keeps them rather than matching nothing.
     Double quotes are stripped (an unbalanced quote is an FTS syntax error,
-    i.e. zero results for a well-formed ask).
+    i.e. zero results for a well-formed ask). Apostrophe variants fold to
+    ASCII before tokenization so they split into the index's tokens.
     """
-    terms = [t for t in re.findall(r"\w+", query.lower()) if t not in _QUERY_STOPWORDS]
+    folded = query.translate(_APOSTROPHE_MAP).lower()
+    terms = [t for t in re.findall(r"\w+", folded) if t not in _QUERY_STOPWORDS]
     if not terms:
-        terms = re.findall(r"\w+", query.lower())
+        terms = re.findall(r"\w+", folded)
     terms = list(dict.fromkeys(terms))  # repeated words add no FTS signal
     return " OR ".join(f'"{t}"*' for t in terms)
 
@@ -485,11 +513,8 @@ _ROUTED_RECIPE_LIMIT = 10
 _MAX_PRODUCER_RECIPES = 4
 
 
-_APOSTROPHE_MAP = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'"})
-
-
 def _norm_text(text: str) -> str:
-    """Lowercased, whitespace-collapsed, curly-apostrophe-folded match key."""
+    """Lowercased, whitespace-collapsed, apostrophe-folded match key."""
     if not isinstance(text, str):
         text = str(text or "")
     return " ".join(text.translate(_APOSTROPHE_MAP).lower().split())
@@ -527,7 +552,7 @@ def _routed_recipe_ids(conn: sqlite3.Connection, query: str, fts_match: str) -> 
     v26 pre-joined 'Item codes (…)' line — never enter the model's context,
     so answers quote raw item codes or drop ingredients entirely. Routing is
     exact-name only: an entity_names FTS candidate must appear verbatim in
-    the question (whitespace/case-normalized, curly apostrophes folded,
+    the question (whitespace/case-normalized, apostrophe variants folded,
     word-bounded; when the candidate list saturates, every item/recipe display
     name and item internal alias is scanned instead). A matched item maps through its ``bestow_recipes``
     (recipe scroll → recipes it teaches) and its ``sources`` Recipe entries

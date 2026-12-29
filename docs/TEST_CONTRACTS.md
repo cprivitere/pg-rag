@@ -128,7 +128,9 @@ test (prove the source is fine) or recording a deliberate contract change
   names from `entity_names` — or every item/recipe display name and item
   internal alias when the candidate list saturates at
   `_ENTITY_CANDIDATE_LIMIT` — that appear verbatim in the query
-  (whitespace/case-normalized, curly apostrophes folded, word-bounded —
+  (whitespace/case-normalized, apostrophe variants folded — including U+02BC,
+  which folds before FTS tokenization because `\w` treats it as a letter —
+  word-bounded —
   `Sugar` does not match inside `Sugar-Laced`; names shorter than 4 chars
   never match) map to their per-recipe docs (recipe scroll `bestow_recipes`,
   item `sources` Recipe entries — skipped when the item is a generic byproduct
