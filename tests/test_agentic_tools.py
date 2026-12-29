@@ -1432,8 +1432,19 @@ def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(
     assert tools._name_match_offset("lace", "what does necklace teach?") == -1
     assert routed("What does Ink teach?") == []
 
-    # Typographic apostrophe folds to ASCII ('Tester\u2019s Charm').
-    assert routed("What does Tester\u2019s Charm teach?") == [505]
+    # Apostrophe-like code points fold to ASCII ('Tester's Charm'):
+    # curly single quotes, modifier letter apostrophe, acute, prime, fullwidth.
+    for apostrophe in (
+        "\u2018",
+        "\u2019",
+        "\u201a",
+        "\u201b",
+        "\u02bc",
+        "\u00b4",
+        "\u2032",
+        "\uff07",
+    ):
+        assert routed(f"What does Tester{apostrophe}s Charm teach?") == [505]
 
     # An item's internal alias, distinct from every display name, routes on
     # its own ('SecretSalveAlias' -> item_114 Salve -> recipe_506).
