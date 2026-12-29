@@ -11,8 +11,12 @@ agentic method.
 ## Session startup & close
 
 - **Startup.** Fresh session: `git status --porcelain`, `git log --oneline -5`,
-  top of `TODO.md`, `data/golden/FLAKY.txt`, `mise status`. State what is
-  dirty/pending before asking what is next.
+  `git fetch origin` then `git rev-list --count HEAD..origin/main` (non-zero =
+  the shared checkout trails `origin/main`; it cannot merge here, so read
+  `origin/main` refs or worktrees, never the shared working tree), top of
+  `TODO.md`, `mise status`. State what is dirty/pending before asking what is
+  next. Flaky-golden triage is on demand (`mise golden-flaky-list`); there is no
+  startup flaky file.
 - **Close.** Default close is gates green → commit → push: a bare "commit"
   means no push. Review markers (`review-last`, `review-pass*`) are local
   bookkeeping and are never pushed; only `v*` tags push.
@@ -153,16 +157,12 @@ corpus_search, corpus_get_doc, player_state`.
   `tool_documents.json`, `tool_bm25.pkl`, `derived/documents_version.json`)
   with the corpus→store move — nothing reads them. `retrieval_traces/` is live (loop traces).
 - `.omp/` — oh-my-pi config: `RULES.md`, `config.yml`, `WATCHDOG.md`. The review
-  protocol used to live here as a project slash command (`commands/frozen.md`,
-  `/frozen <tag|sha> [base tag or -] [focus...]`); it is retired — a pass now
-  runs from the shared skill, see **Code review loop**.
+  protocol lives in-repo at `docs/REVIEW_LOOP.md` (the old project slash command
+  `commands/frozen.md` is retired; there is no user-level review skill).
 - `.agents/skills/` — all agent skills, discoverable by any agent harness:
   `pg-rag`, `pg-data`, `retrieval`, `evaluation`, `testing` (project skills).
   Skills live here only — commit changes here, never re-create `.omp/skills/` copies.
-  The one skill this repo does not own but does use is the user-level
-  `frozen-review` (`~/.agents/skills/frozen-review/SKILL.md`, the agents-standard
-  root, shared with the sibling glogger repo) — this repo's review call. (The
-  molab notebook, its ops doc and its pairing skill were retired with the
+  (The molab notebook, its ops doc and its pairing skill were retired with the
   notebook — the product is the local agentic method. PEP 758 `except A, B:` is
   legal repo-wide; the parenthesized handlers stay.)
 - `docs/` — `TEST_CONTRACTS.md` (the authoritative layer→tests→contract map),
@@ -223,128 +223,45 @@ mise run worktree <name>            # create worktree (../.herdr/worktrees/pg-ra
 
 Terms: `GLOSSARY.md`. Loop rationale: `docs/adr/0001-software-factory-loop.md`.
 
+There are no ticket files: a ticket is the `TODO.md` entry plus its worktree
+and PR, and `.scratch/inbox/` is raw capture only. Fixing a backlog item needs
+no extra record — the PR deletes its `TODO.md` line; a follow-up that is not
+fixed yet becomes an inbox capture and is folded into `TODO.md`.
+
 - **Backlog entry**: one curated open item in `TODO.md` (`- [ ]`, Effort/Impact/Suspects; no `[x]`, no completion narration).
-<<<<<<< HEAD
 - **Inbox capture**: raw `- [ ]` note in local `.scratch/inbox/*.md` (gitignored). Curate via `mise run todo:fold` (dedupe/prune, dated `### Folded YYYY-MM-DD`, idempotent) or by editing `TODO.md` directly. Close out shipped entries with `mise run todo:done -- "text"` (unique match) or by deleting the line. `.github/workflows/todo-fold.yml` can fold on dispatch/schedule and open a docs-only PR when TODO changes.
-- **Ticket**: one independently shippable unit = one worktree + one PR. Cut with `mise run worktree <name>` (`../.herdr/worktrees/pg-rag/<slug>`, glogger layout; `origin/main` base, `uv sync`, prints baseline).
+- **Ticket**: one independently shippable unit = one worktree + one PR. Cut with `mise run worktree <name>` (`../.herdr/worktrees/pg-rag/<slug>`, glogger layout; `origin/main` base, `uv sync`, prints baseline). When the PR merges, clean up with `uv run python scripts/new_worktree.py --remove <name>` (removes the worktree and deletes the branch; it also removes the sibling dir).
 - **Worker orchestration**: one owner per ticket/worktree. Worker reads `AGENTS.md` + ticket/spec, edits only in-scope files, runs gates (`mise run lint:fast` + required tests), commits own hunks, opens PR, reports. Parent reviews/merges.
 - **PRs**: non-draft PRs targeting `main` that touch only `*.md` files auto-merge after green `CI` (docs-automerge workflow). All other PRs stop for an explicit merge instruction.
 
 ## Code review loop
 
-**`/skill:frozen-review` is this repo's review call** — a user-level skill
-(`~/.agents/skills/frozen-review/SKILL.md`, the agents-standard root, shared with
-the sibling glogger repo) that owns the loop mechanics: freeze invariant, target
-grammar, facts-once, intake categories, report contract, and closing rule. This
-section is the repo's review contract (stages, risk classes, gates, checklist);
-load it for every review pass. Reviewer judgement rules follow this section.
-
-**Strict loop invariant:** merge-ready means `A → B (full) → Red-team → Closeout`,
-or `A → B (one reviewer) → Closeout` for a small-ticket lane PR, all passed on
-the same frozen HEAD with no non-doc commits between. Every behavior/non-doc
-commit restarts at A. A docs-only commit (`*.md` files only) or a comment-only
-commit inside code files (diff only comments/doc comments; no executable tokens,
-attributes, or signatures changed) does not restart. `B-delta` is an optional
-quick check that a fix landed; it never replaces a full B pass on the complete
-frozen range.
-
-- **Freeze the target, and never mix revisions.** The diff handed to a reviewer
-  and the files it reads must be the same revision. Stage B freezes the full
-  pushed PR range `<merge-base(main, HEAD)>..HEAD` (base `main`, PR-style) —
-  never a marker-delta for readiness. For committed-range review, use a worktree
-  at the frozen SHA (`git worktree add ../review-<sha> <sha>`) so reviewers and
-  every path they execute see that revision; never review `origin/HEAD...main`
-  unless it resolves to the same commit.
-- **Measure the facts once, in the parent, and paste them into every brief.**
-  `uv run python scripts/review_facts.py` (~4 s warm; `--no-gates` ~1.6 s;
-  `--json` for machines). Carries suite *counts* (not verdict), `ruff` /
-  `mise drift` / `mise compliance` verdicts, task set, freeze state, platform
-  liveness, clone-invisible inputs. The suite verdict is the runner's job on the
-  frozen SHA (`uv run pytest`); CI never runs on the frozen SHA and never runs
-  goldens. A red row is a fact to report once; no slice re-derives a row.
-- **Intake is three categories.** (1) behaviour nobody intended, (2) a claim the
-  code or its docs make that the code does not honour, (3) a gate whose
-  documentation is stronger than its check. Anything else is out of scope: say so
-  in the request. `TODO.md` is the accepted backlog (open-only). Never re-raise
-  backlog items; do not widen scope to untouched files except where one makes a
-  claim about a changed file.
-- **Report to the fixed contract.** Severity (critical/high/medium/low/nit) ·
-  `file:line` · defect · evidence (exact quote or command output) · fix ·
-  `verified` or `[INFERENCE]`; then one verdict — **ship** / **ship-with-fixes**
-  / **blocked** — an explicit fix-now vs backlog split (fix-now = a defect in code
-  this range changed), and what could not be verified and why.
-- **Close-out needs the suite green on the frozen SHA.** A pass closes when it
-  returns 0 critical, 0 high, 0 fix-now mediums in changed code **and** the
-  runner's suite verdict is green on that revision. Everything else is backlog.
-  At most one further verification-only pass.
-- **Fan out by risk tier, at most 8 concurrent agents.** Tier by what can go
-  wrong, not by directory: changed logic (deep, may run code paths), wiring/config
-  (`mise.toml`, hooks, gates, CI), docs/data (one batched agent, or leave to
-  `mise drift`). One runner, the parent. A delta touching a parse→store→query
-  path gets one reviewer owning the whole chain end to end.
-- **Interrupt resume.** On a killed run: check `proc://` plus agent list, resume
-  missing slices only, never redo finished work.
-
-### Risk classes (small-ticket lane)
-
-Risk classes (any touched path in class => not small-ticket): store/schema/ingest
-(`src/pgrag/agentic/store.py`, `glogger.py`, `session.py`, `build_sqlstore.py`,
-`scripts/build_sqlstore.py`, `scripts/sync_glogger.py`), retrieval/agentic loop
-(`src/pgrag/agentic/loop.py`, `tools.py`, `eval.py`), document/corpus build
-(`src/pgrag/documents/`, `scripts/build_sqlstore.py`), CI/gates/release/workflows
-(`.github/workflows/`, `scripts/check_*`, `mise.toml`, `.githooks/`),
-compliance/constraint (`scripts/check_constraints.py`, `docs/research/pg-rag-game-interaction-limits.md`).
-
-Small-ticket lane: one ticket PR, frozen diff ≤500 changed lines (added+deleted,
-binary excluded), and no risk class touched. Lane = `A + B (one reviewer total) + Closeout`;
-Red-team skipped. Everything else keeps the full loop. Record lane choice in the
-PR/report from the frozen diff.
-
-### Review stage order (cheapest gate first)
-
-- **A. Local gates (free, on branch).** `mise run lint:fast` for fast iteration;
-  `mise run lint:full` (lint + compliance + pytest) before push/PR readiness.
-  Exit: gates green, no unreviewed diff.
-- **B. Frozen review (free, deep).** Parent freezes full pushed range
-  `<merge-base(main, HEAD)>..HEAD` (or working tree if dirty), pastes facts once,
-  dispatches read-only reviewers by risk tier. Fix batches are receipt-first:
-  state sweep receipt per finding (pattern + hit count), rerun A gates; B-delta
-  may confirm the fix but next readiness pass is a full B on the complete frozen
-  range. A fix batch with no sweep receipt goes back to the author.
-- **Red-team.** Adversarial break-it pass (pre-push of frozen revision, never
-  after Closeout starts). Fresh reviewer with break-it brief over frozen range +
-  fact rows; demand 0 critical / 0 high / 0 fix-now mediums with file:line
-  evidence. Findings above bar => one work/fix batch, then restart at A.
-- **Closeout.** Final verification (post-push/PR). Fresh reviewer(s) over final
-  range: (a) verify every prior fix holds line by line, (b) fresh chain-owning
-  sweep for new/unintended behavior in final range. Behavior fixes require
-  executed mutant evidence (pre-fix failure output cited), not read-through
-  alone. Entry: A + full B + Red-team clean on same frozen pre-push HEAD
-  (small-ticket lane: A + one-reviewer B clean).
-
-Closeout ledger: match every finding against the posted PR ledger before touching
-code (`Fixed` / `Backlog+inbox` / `Backlog+TODO` / `Refuted` with evidence).
-Accepted non-blocking follow-ups get an Inbox capture or TODO entry, never PR-body
-only. Docs-only/comment-only deltas do not restart the loop.
+The review contract — freeze invariant, risk classes, stages, gates, report
+format, and the closeout ledger — lives in `docs/REVIEW_LOOP.md`; load it for
+every review pass. `uv run python scripts/review_facts.py` produces the facts
+sheet pasted into every reviewer brief. Merge-ready means the full loop is clean
+on one frozen HEAD (`A → B (full) → Red-team → Closeout`, or `A → B (one
+reviewer) → Closeout` for the small-ticket lane); every behavior commit restarts
+at A.
 
 ## Pre-commit self-review (move findings left)
 
 Run against your own diff before every commit; a finding caught here never costs
 a review round.
 
-- **Swallowed errors.** `grep -n "except" / "pass"` on touched Python files:
-  every swallowed exception needs a one-line justification or must propagate/log.
-  Tool errors returned to the model as strings are intentional (per convention);
-  silent `except: pass` is not.
+- **Swallowed errors.** Search touched Python files for `except` / `pass`
+  (grep tool): every swallowed exception needs a one-line justification or must
+  propagate/log. Tool errors returned to the model as strings are intentional
+  (per convention); silent `except: pass` is not.
 - **Source vs test.** If a test fails without a contract change, fix source not
   test. If you changed an assertion, state the new contract and run sibling suite.
-- **Doc claims.** If diff changes behavior, grep docs/skills/AGENTS for the old
-  claim and update in same commit. Renaming/removing a field/function/task/flag
-  greps docs for the old name in the same commit.
+- **Doc claims.** If diff changes behavior, search docs/skills/AGENTS (grep
+  tool) for the old claim and update in same commit. Renaming/removing a
+  field/function/task/flag searches docs for the old name in the same commit.
 - **New scripts need exec bit.** `chmod +x` scripts and `.githooks/*`; on Windows
   verify git stage mode is 100755 (`git ls-files --stage -- <file>`).
 - **Fix the class, not the instance.** When fixing a defect of class X in
-  function F, grep F for every other X before calling done. State sweep receipt
+  function F, search F for every other X before calling done. State sweep receipt
   (pattern + hit count) in commit body.
 - **Twin paths / sibling arms.** A bug in one match/dispatch arm or one
   parse→store path gets the sibling arms checked for the same shape.
@@ -354,7 +271,7 @@ a review round.
   `wiki_parsed.json`, or real `data/wiki/.meta.json`; change generator/builder.
 - **Subagent green is a claim.** Never relay a subagent's gate/test green without
   rerunning the exact command yourself.
-- **Full output on failure.** `tail`/`head` only on exit 0; any nonzero exit gets
+- **Full output on failure.** Trim output only on exit 0; any nonzero exit gets
   complete output before triage.
 
 ## Code Conventions & Common Patterns
@@ -426,13 +343,14 @@ a review round.
 - `scripts/review_facts.py` — the read-only facts sheet a review pass pastes into
   every reviewer brief (suite counts, gate verdicts, task set, freeze state,
   platform liveness, clone-invisible inputs); the protocol that consumes it is
-  the `frozen-review` skill.
+  `docs/REVIEW_LOOP.md`.
 - `docs/TEST_CONTRACTS.md` — layer→tests→contract map + regression-triage
   protocol (read before changing behavior/tests); `TODO.md` — open-only backlog.
-- `scripts/services.py` — start/stop/status for the LLM + Gradio chat
-  (cross-platform: stdlib only, `os.name`-gated, `ss`/`lsof`/`killpg` on POSIX.
-  The `.mise/tasks/*.ps1` service scripts it replaced are gone — but `logs`,
-  `tail-llm` and `golden-type` are still PowerShell run blocks and need pwsh).
+- `scripts/services.py` — start/stop/status for the LLM + Gradio chat, plus the
+  cross-platform `logs` / `tail` viewers (stdlib only, `os.name`-gated,
+  `ss`/`lsof`/`killpg` on POSIX; `start` waits for the health probe, not just
+  an open port). The `.mise/tasks/*.ps1` service scripts it replaced are gone
+  and every task runs on Windows and POSIX.
 - `mise.toml` `[env]`: `LOGS_DIR` (read by `scripts/services.py` via
   `os.environ`, falling back to `<root>/logs`), `LLM_MODEL`, `LLM_FLAGS` —
   update if paths move.
@@ -452,12 +370,17 @@ a review round.
   | Chat (Gradio) | 7860 | primary UI — part of `mise start` (`chatui-start` service; `chatui` foreground); loop-driven, refreshes the store at startup, needs LLM :8080 |
 
   Service control is `scripts/services.py`: `mise llm-start`/`llm-stop`,
-  `chatui-start`/`chatui-stop`, `status`, `debug-llm`/`chatui`. The manager itself is
-  cross-platform (the deleted `.mise/tasks/*.ps1` launchers were Windows-only)
-  and every service task is a plain `uv run python …`, so the task set runs on
-  POSIX too; only `logs`/`tail-llm`/`golden-type` pin `pwsh`. No-console
-  contract: background services must pop no console — including grandchildren
-  (`uv` spawning `python` does not inherit the flags on Windows).
+  `chatui-start`/`chatui-stop`, `status`, `debug-llm`/`chatui`, and the
+  `logs`/`tail-llm` viewers (`services.py logs` / `services.py tail llm.log`).
+  The manager is cross-platform (the deleted `.mise/tasks/*.ps1` launchers were
+  Windows-only) and no task in `mise.toml` uses a PowerShell task shell
+  (`logs`/`tail-llm` are `services.py` actions, `golden-type` passes a
+  comma-separated `--type`), so every task runs on Windows and POSIX.
+  No-console contract: background services must pop no console — including
+  grandchildren (`uv` spawning `python` does not inherit the flags on Windows).
+  `start` waits for the service's health probe (llama-server binds its port
+  before the model finishes loading; a load failure prints the log tail and
+  exits nonzero instead of reporting "Started").
 
   Embed (:8081) and reranker (:8082) services are **retired** — start tasks
   and env keys were deleted with the dense path.
@@ -471,31 +394,40 @@ a review round.
   `docs/LLM_MODEL_WIRING.md`.
 - Tests import the installed `pgrag` package — after changing `src/pgrag/`, no
   reinstall needed (editable install).
+- **Harness tools (oh-my-pi)**: the `bash` tool always runs its embedded bash
+  5.3, on Windows too — put PowerShell in `.ps1` files run with
+  `pwsh -NoProfile -File` (inline `pwsh -Command` containing `$` corrupts
+  quoting). The bash interceptor blocks `grep`/`rg`, `cat`/`head`/`tail`,
+  `find`/`fd`, `sed -i`, and `echo > file` — use the `grep`/`glob`/`read`/
+  `edit`/`write` tools; bash is for git/uv/python/mise/scripts. Read-only git
+  state has `git://` URLs (`git://status`, `git://diff/...`, `git://log/...`,
+  `git://show/<rev>:<path>`); GitHub has the `github` tool command (`github
+  --help`) plus `pr://<N>` / `issue://<N>` reader URLs (`gh` stays for what
+  the tool lacks, e.g. `gh pr merge` / `gh pr checks`). The `github` tool
+  command is harness-provided; where the shell does not expose it, `gh` and
+  `git://`/`pr://` read URLs still work. On Windows, scratch
+  goes through `mktemp -d` (bare `/tmp` is unreliable in the embedded shell)
+  and `unzip` is absent (use `uv run python -m zipfile -e`).
 
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **703 collected / 86 deselected / 617 default** (asserted by `mise drift`
+  **724 collected / 86 deselected / 638 default** (asserted by `mise drift`
   against a real collection) — the 86 being 16 data-heavy tests + the 70
-  parametrized golden cases, so the default offline run leaves **617** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **638** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over
   `data/golden/*.json`; the `require_llm` fixture skips unless the LLM
   (:8080) is up — **LLM only**, nothing else. Each case runs through
-  `pgrag.agentic.eval.run_case` → `run_loop`; retries once (2 attempts) to damp
-  reasoning-ON nondeterminism; both attempts fail = regression.
-  `EVAL_GENERATION = {"temperature": 0, "seed": 0}` is wired into every run; reasoning-ON
-  decoding is not greedy-pinned even at temp 0 + seed (observed 7/8/10
-  single-run variance was **LLM-side**, not a harness miss), so the retry-once
-  is the harness's defense. For a byte-reproducible comparison, launch the
-  server with `--reasoning off`. See `docs/LLM_MODEL_WIRING.md` → "Card flags &
-  determinism".
+  `pgrag.agentic.eval.run_case` → `run_loop`, retrying once to damp
+  reasoning-ON nondeterminism (both attempts fail = regression).
+  `EVAL_GENERATION` pinning, determinism evidence and per-model launch flags
+  live in `docs/LLM_MODEL_WIRING.md`; scoring/diagnosis rules in
+  `.agents/skills/evaluation/SKILL.md`.
 - **Golden CLI**: `mise golden` (all 70 files through the loop, exit 1 on
   missing facts), `mise golden-short` (`--tier short`, 8 cases),
-  `mise golden-one <id>` (named cases), `mise golden-type <type...>`. `--tier`,
-  `--ids`, `--type`, `--max-facts`, `--diagnose`, `--export`, `--corpus`,
-  `--max-rounds`, `--store`, `--report` are the `golden_check.py` flags.
+  `mise golden-one <id>` (named cases), `mise golden-type <type...>`.
   Per-case cost is dominated by the reasoning model's rounds — a store-only
   case with 1-2 rounds answers in tens of seconds, but a 5-6 round wiki case
   takes minutes, so a full 70-case run is a long background job, not a
@@ -504,15 +436,11 @@ a review round.
   `documents`/`trace_rounds` the loop returns.
 - **Store-only cases** still run through the same loop (`--store` points at
   `data/sqlite_gorgon.db`); there is no separate store-only harness.
-- **No retrieval-regression set.** The L3/L4 suites of the *pre-cutover* map
-  (`test_retrieval_unit.py`, `test_rerank*.py`, `test_retriever_spelling.py`,
-  `test_where_filter.py`, entity/query-plan tests) were deleted with the dense
-  path — `L3`/`L4` in today's map are the tool loop and the SQLite store, both
-  live. What remains for retrieval is the agentic layer: `test_agentic_loop.py`,
-  `test_agentic_tools.py` (the BM25 pickle suite went with the corpus→store
-  move; `corpus_search` is FTS5 `bm25()` over the store's `documents` plus
-  exact-name per-recipe routing).
-  `docs/TEST_CONTRACTS.md` is the authoritative map — read the L-agentic layer before touching retrieval.
+- **Retrieval tests** are the agentic layer: `test_agentic_loop.py`,
+  `test_agentic_tools.py` (`corpus_search` is FTS5 `bm25()` over the store's
+  `documents` plus exact-name per-recipe routing).
+  `docs/TEST_CONTRACTS.md` is the authoritative layer→test map — read the
+  L3/L4 layers before touching retrieval or the store.
 - **Test edits are contract changes.** Editing what a test *asserts* is not a
   workaround — state the new contract in the test, run the layer's sibling
   suite (`docs/TEST_CONTRACTS.md`), and never hand-edit a build artifact

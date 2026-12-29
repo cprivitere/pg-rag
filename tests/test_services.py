@@ -860,6 +860,93 @@ def test_failed_start_clears_pidfile(monkeypatch, tmp_path):
     assert _read_pid("llm") is None
 
 
+def test_start_waits_for_health_not_just_the_port(monkeypatch, tmp_path, capsys):
+    """llama-server binds :8080 before the model loads, so a held port is not
+    "Started": `start` polls the health probe until 200 (503 = loading) and only
+    then reports success."""
+    _stub_service(monkeypatch, tmp_path, "llm")
+    _set_llm_env(monkeypatch)
+    open_state = {"held": False}
+    monkeypatch.setattr(services, "_port_open", lambda port: open_state["held"])
+    monkeypatch.setattr(services, "_process_start", lambda pid: "start-token")
+
+    def fake_popen(argv, **kwargs):
+        open_state["held"] = True
+        return _SpawnedProc()
+
+    monkeypatch.setattr(services.subprocess, "Popen", fake_popen)
+    probes = iter([(True, "Loading (HTTP 503)"), (True, "Loading (HTTP 503)"), (True, "Running")])
+    monkeypatch.setattr(services, "_probe", lambda url: next(probes))
+    sleeps: list[float] = []
+    monkeypatch.setattr(services.time, "sleep", sleeps.append)
+    monkeypatch.setattr(services.time, "monotonic", lambda: 0.0)
+
+    assert services.start("llm") == 0
+    assert len(sleeps) == 2  # waited through the 503 answers
+    assert "Started LLM Server (:8080)" in capsys.readouterr().out
+
+
+def test_start_reports_exit_during_model_load(monkeypatch, tmp_path, capsys):
+    """A load failure arrives after bind: poll() is still None while /health
+    answers 503, then the process dies. The health loop must notice the exit,
+    print the log tail and fail — not report "Started" or "still loading"."""
+    _stub_service(monkeypatch, tmp_path, "llm")
+    _set_llm_env(monkeypatch)
+
+    class _CrashDuringLoad(_SpawnedProc):
+        def __init__(self):
+            super().__init__()
+            self.polls = 0
+
+        def poll(self):
+            self.polls += 1
+            if self.polls == 1:
+                return None
+            self.returncode = 7
+            return 7
+
+    monkeypatch.setattr(services, "_port_open", lambda port: False)
+    monkeypatch.setattr(services, "_process_start", lambda pid: "start-token")
+    monkeypatch.setattr(services.subprocess, "Popen", lambda *a, **k: _CrashDuringLoad())
+    monkeypatch.setattr(services, "_probe", lambda url: (True, "Loading (HTTP 503)"))
+    monkeypatch.setattr(services.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(services.time, "monotonic", lambda: 0.0)
+    (tmp_path / "llm-stdio.log").write_text("error: failed to load model\n", encoding="utf-8")
+
+    assert services.start("llm") == 1
+    out = capsys.readouterr().out
+    assert "exited during startup (code 7)" in out
+    assert "failed to load model" in out
+    assert _read_pid("llm") is None
+
+
+def test_logs_and_tail_actions_work_cross_platform(monkeypatch, tmp_path, capsys):
+    """`mise logs` / `mise tail-llm` are `services.py` actions (no pwsh): logs
+    lists LOG_DIR, tail prints the last lines of a log (default llm.log) and
+    fails loudly on a missing file."""
+    _stub_service(monkeypatch, tmp_path, "llm")
+    (tmp_path / "llm.log").write_text("first\nsecond\nthird\n", encoding="utf-8")
+
+    assert services.main(["logs"]) == 0
+    listed = capsys.readouterr().out
+    assert "llm.log" in listed
+    assert "no log" not in listed
+
+    assert services.main(["tail", "--lines", "2", "--no-follow"]) == 0
+    out = capsys.readouterr().out
+    assert "second" in out and "third" in out
+    assert "first" not in out
+
+    # --lines 0 prints nothing (follow-only); negative is rejected.
+    assert services.main(["tail", "--lines", "0", "--no-follow"]) == 0
+    assert capsys.readouterr().out == ""
+    assert services.main(["tail", "--lines", "-1", "--no-follow"]) == 1
+    assert "--lines must be >= 0" in capsys.readouterr().out
+
+    assert services.main(["tail", "missing.log", "--no-follow"]) == 1
+    assert "cannot tail" in capsys.readouterr().out
+
+
 class _SpawnedProc:
     """A `Popen` stand-in: `start` reads only `pid`, `poll()` and `wait()`."""
 
@@ -878,9 +965,9 @@ class _SpawnedProc:
 
 def _record_spawn(monkeypatch) -> list[dict]:
     """Run a real `start` with no process and no socket: a fake `Popen` records
-    the launch kwargs and a stateful `_port_open` reports the port held from the
-    spawn on, so the start-grace loop takes its "accepts a connection" branch
-    immediately (no wait, no real spawn) and the pidfile write stays in tmp."""
+    the launch kwargs, a stateful `_port_open` reports the port held from the
+    spawn on, and `_probe` reports healthy, so the startup loop finishes at once
+    (no wait, no real spawn) and the pidfile write stays in tmp."""
     open_state = {"held": False}
     spawns: list[dict] = []
 
@@ -890,6 +977,7 @@ def _record_spawn(monkeypatch) -> list[dict]:
         return _SpawnedProc()
 
     monkeypatch.setattr(services, "_port_open", lambda port: open_state["held"])
+    monkeypatch.setattr(services, "_probe", lambda url: (True, "Running"))
     monkeypatch.setattr(services, "_process_start", lambda pid: "start-token")
     monkeypatch.setattr(services.subprocess, "Popen", fake_popen)
     return spawns

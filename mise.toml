@@ -37,9 +37,9 @@ LLM_FLAGS = "--no-mmproj -ngl 999 -fa on -c 65536 -ctk q8_0 -ctv q8_0 --reasonin
 
 [task_config]
 # No global shell: the default per-OS shell (`sh -o errexit -c` / `cmd /c`) runs
-# every `uv run …` task, so the task set is usable on POSIX without PowerShell.
-# The tasks that are genuinely PowerShell (`logs`, `tail-llm`, `golden-type`)
-# pin pwsh themselves.
+# every `uv run …` task, so the whole task set is usable on Windows and POSIX
+# with no PowerShell dependency (`golden-type` passes comma-separated types to
+# the script; `logs`/`tail-llm` are `scripts/services.py` actions).
 # Run tasks from project root by default
 dir = "{{ config_root }}"
 # Cascade to any child mise.toml files
@@ -135,15 +135,8 @@ alias = "go"
 
 [tasks."golden-type"]
 description = "Run golden subset by type: `mise golden-type recipe` or `mise golden-type entity recipe` (LLM only)"
-# PowerShell: the run block loops with `foreach`.
-shell = "pwsh -NoProfile -Command"
 usage = 'arg "<types>" var=#true help="Golden type(s): entity|recipe|comparison|general"'
-run = '''
-foreach ($t in @('{{ usage.types | join(sep='\',\'') }}')) {
-  uv run python scripts/golden_rerun.py --selection all --type "$t"
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-'''
+run = "uv run python scripts/golden_rerun.py --selection all --type {{ usage.types | join(sep=',') }}"
 alias = "gt"
 
 [tasks."golden-flaky"]
@@ -224,15 +217,11 @@ alias = "comp"
 
 [tasks.logs]
 description = "List all log files in logs directory"
-# PowerShell: Get-ChildItem/Format-Table (viewer helper; Windows-oriented).
-shell = "pwsh -NoProfile -Command"
-run = "Get-ChildItem '{{ env.LOGS_DIR }}' -ErrorAction SilentlyContinue | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize"
+run = "uv run python scripts/services.py logs"
 
 [tasks."tail-llm"]
 description = "Tail LLM server log (live, last 20 lines)"
-# PowerShell: Get-Content -Wait (viewer helper; Windows-oriented).
-shell = "pwsh -NoProfile -Command"
-run = "Get-Content '{{ env.LOGS_DIR }}/llm.log' -ErrorAction SilentlyContinue -Wait -Tail 20"
+run = "uv run python scripts/services.py tail llm.log --lines 20"
 alias = "tll"
 
 [tasks."lint:ruff"]
@@ -324,7 +313,7 @@ run = [
   "ruff check src scripts tests",
   "ruff format --check src scripts tests",
   "yamllint .github",
-  "shellcheck .githooks/*",
+  "mise run lint:shell",
   "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#.venv\"",
 ]
 
@@ -355,6 +344,10 @@ pinact = "latest"
 yamllint = "latest"
 markdownlint-cli2 = "latest"
 ruff = "latest"
+# llama-server for `mise llm-start`; Ornith-1.5-9B needs a recent build (b8838
+# fails to load it). Vulkan assets exist for Linux/Windows only; an os-filtered
+# tool is skipped elsewhere, so on macOS install llama-server manually.
+"llama.cpp" = { version = "latest", matching = "vulkan", os = ["linux", "windows"] }
 "github:jdx/arbitre" = "latest"
 "github:boostsecurityio/poutine" = { version = "latest", os = ["linux", "macos"] }
 "github:bretfisher/gasa" = "latest"
