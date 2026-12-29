@@ -574,7 +574,7 @@ def _routed_recipe_ids(conn: sqlite3.Connection, query: str, fts_match: str) -> 
         if norm:
             by_name.setdefault(norm, []).append(rid)
         if internal:
-            by_internal.setdefault(str(internal).strip(), []).append(rid)
+            by_internal.setdefault(_norm_text(str(internal)), []).append(rid)
     items_by_norm: dict[str, list[tuple]] = {}
     for code, name, _internal, bestow in items:
         items_by_norm.setdefault(_norm_text(name), []).append((code, name, bestow))
@@ -626,9 +626,8 @@ def _routed_recipe_ids(conn: sqlite3.Connection, query: str, fts_match: str) -> 
     def add_item(code, item_name, bestow) -> None:
         if isinstance(bestow, str):
             for internal in bestow.split("|"):
-                internal = internal.strip()
-                if internal:
-                    for rid in by_internal.get(internal, []):
+                if internal.strip():
+                    for rid in by_internal.get(_norm_text(internal), []):
                         add(rid)
         made_by = producers.get(code, [])
         if len(made_by) <= _MAX_PRODUCER_RECIPES:
@@ -676,11 +675,15 @@ def _corpus_search(store_path: str, args: dict, corpus: str = "full") -> str:
             f"WHERE documents_fts MATCH ? {filt} ORDER BY bm25(documents_fts) LIMIT ?",
             (_SEARCH_SNIPPET, match, k),
         ).fetchall()
-        routed: list[tuple] = []
-        routed_ids = _routed_recipe_ids(conn, query, match)
-        if routed_ids:
-            doc_ids = [f"recipe_{rid}" for rid in routed_ids]
-            placeholders = ",".join("?" * len(doc_ids))
+    except sqlite3.Error as exc:
+        conn.close()
+        return f"corpus_search error: {exc}"
+    routed: list[tuple] = []
+    routed_ids = _routed_recipe_ids(conn, query, match)
+    if routed_ids:
+        doc_ids = [f"recipe_{rid}" for rid in routed_ids]
+        placeholders = ",".join("?" * len(doc_ids))
+        try:
             by_id = {
                 r[0]: r
                 for r in conn.execute(
@@ -690,9 +693,8 @@ def _corpus_search(store_path: str, args: dict, corpus: str = "full") -> str:
                 )
             }
             routed = [by_id[did] for did in doc_ids if did in by_id]
-    except sqlite3.Error as exc:
-        conn.close()
-        return f"corpus_search error: {exc}"
+        except sqlite3.Error:
+            routed = []  # best-effort: keep the already-fetched FTS hits
     conn.close()
     # Routed exact-name recipe docs lead the hit list; the bm25 hits follow
     # (deduped by doc id) so a named entity's recipe docs never displace the

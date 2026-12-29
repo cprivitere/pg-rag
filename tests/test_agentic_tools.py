@@ -1378,12 +1378,16 @@ def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(
 
     # Saturated entity-candidate list: limit 1 evicts 'Lace' (top candidate is
     # Test Scroll), so without the full-name fallback Lace's recipe is lost.
+    # The fallback must also scan item aliases (SecretSalveAlias -> 506) and
+    # recipe display names (Gloop -> 502) — neither is an item display name.
     monkeypatch.setattr(tools, "_ENTITY_CANDIDATE_LIMIT", 1)
     out_fb = execute_tool(
         str(db), "corpus_search", {"query": "What does Test Scroll and Lace teach?", "k": 2}
     )
     assert _recipe_hits(out_fb)[:2] == ["recipe_500", "recipe_503"]
     assert routed("What does Test Scroll and Lace teach?") == [500, 503]
+    assert routed("What does Test Scroll and SecretSalveAlias teach?") == [500, 506]
+    assert routed("What does Test Scroll and Gloop teach?") == [500, 502]
 
 
 def test_corpus_search_failures_are_error_strings(tmp_path):
