@@ -42,11 +42,19 @@ def _matches(golden: dict, args) -> bool:
 def _record_history(report: dict, goldens: dict, *, history_path: Path | None = None) -> None:
     """Append one ledger record per case to ``data/golden/history.jsonl``.
 
-    Same outcome shape ``scripts/golden_rerun.py`` writes (missing = the case
+    same outcome shape ``scripts/golden_rerun.py`` writes (missing = the case
     missed, or the harness errored so the case was never checked; KNOWN-GAP
     misses count as missing, XPASS counts as a pass), so `mise golden` /
     `mise golden-short` runs feed the history-only ``mise golden-flaky``
-    selection. Tests pass a tmp ``history_path``."""
+    selection. Tests pass a tmp ``history_path``.
+
+    The import is lazy and repairs sys.path: running this file as a script
+    (`python scripts/golden_check.py`, what mise runs) puts `scripts/`, not the
+    repo root, on sys.path, so `scripts.golden_rerun` would not resolve
+    otherwise (mirrors `agentic_tune._services()`)."""
+    repo_root = str(Path(__file__).resolve().parents[1])  # `scripts/` sits at the repo root
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
     from scripts import golden_rerun
 
     path = history_path or golden_rerun.HISTORY_FILE

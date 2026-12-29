@@ -158,6 +158,36 @@ def test_golden_check_records_history_for_full_runs(tmp_path):
     assert all("ts" in record for record in records)
 
 
+def test_record_history_import_survives_script_style_sys_path(tmp_path):
+    """contract: `python scripts/golden_check.py` (mise golden / golden-short)
+    puts `scripts/`, not the repo root, on sys.path — `_record_history`'s
+    `from scripts import golden_rerun` must still resolve (the first version
+    raised ModuleNotFoundError after every case had already run on the LLM)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    code = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "root = Path(sys.argv[1])\n"
+        "sys.path = [str(root / 'scripts')] + [\n"
+        "    p for p in sys.path if p not in ('', str(root))\n"
+        "]\n"
+        "import golden_check\n"
+        "golden_check._record_history({'cases': []}, {})\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code, str(root)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
 @pytest.mark.slow
 @pytest.mark.short
 @pytest.mark.parametrize("case_id", _SHORT_IDS)
