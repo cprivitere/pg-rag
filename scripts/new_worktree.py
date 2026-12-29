@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Create a sibling git worktree for a ticket/branch and sync dependencies.
 
-Creates ``../<repo-name>-<name>`` (or an explicit --path), checks out a new
-branch from --base (default: origin/main), runs ``uv sync``, and prints the cut
-baseline commit.
+Creates ``../.herdr/worktrees/<repo>/<slug>`` (or an explicit --path), checks out a
+new branch from --base (default: origin/main), runs ``uv sync``, and prints the
+cut baseline commit. Mirrors the glogger worktree layout.
 """
 
 from __future__ import annotations
@@ -20,13 +20,15 @@ def _run(cmd: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
 
 
-def _git(*args: str, cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
-    return _run(["git", *args], cwd=cwd)
+def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return _run(["git", *args], cwd=cwd or ROOT)
 
 
 def default_path(name: str) -> Path:
-    safe = name.replace("/", "-").replace("\\", "-").strip()
-    return ROOT.parent / f"{ROOT.name}-{safe}"
+    slug = name.replace("/", "-").replace("\\", "-").strip()
+    # Sibling-of-repo-root layout, mirroring glogger: never inside the repo
+    # tree (nested worktrees confuse tooling and pollute status).
+    return ROOT.parent / ".herdr" / "worktrees" / ROOT.name / slug
 
 
 def main(argv: list[str] | None = None) -> int:

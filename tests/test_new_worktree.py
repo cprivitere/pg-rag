@@ -22,7 +22,7 @@ def _init_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def test_creates_sibling_worktree_and_prints_baseline(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_creates_worktree_and_prints_baseline(tmp_path: Path, monkeypatch, capsys) -> None:
     repo = _init_repo(tmp_path)
     monkeypatch.setattr(new_worktree, "ROOT", repo)
 
@@ -30,7 +30,7 @@ def test_creates_sibling_worktree_and_prints_baseline(tmp_path: Path, monkeypatc
 
     assert rc == 0
     out = capsys.readouterr().out
-    expected = tmp_path / "repo-ticket-1"
+    expected = tmp_path / ".herdr" / "worktrees" / "repo" / "ticket-1"
     assert expected.exists()
     assert f"worktree: {expected}" in out
     assert "branch:   ticket-1" in out
@@ -41,14 +41,14 @@ def test_creates_sibling_worktree_and_prints_baseline(tmp_path: Path, monkeypatc
     assert head.stdout.strip() == "ticket-1"
 
 
-def test_default_path_uses_repo_name_and_sanitizes(monkeypatch, tmp_path: Path) -> None:
+def test_default_path_uses_herdr_layout_and_sanitizes(monkeypatch, tmp_path: Path) -> None:
     repo = tmp_path / "myrepo"
     repo.mkdir()
     monkeypatch.setattr(new_worktree, "ROOT", repo)
 
     path = new_worktree.default_path("feat/thing")
 
-    assert path == tmp_path / "myrepo-feat-thing"
+    assert path == tmp_path / ".herdr" / "worktrees" / "myrepo" / "feat-thing"
 
 
 def test_missing_base_returns_error(tmp_path: Path, monkeypatch, capsys) -> None:
