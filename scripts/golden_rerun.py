@@ -17,13 +17,12 @@ tool-loop fact-presence harness the pytest golden gate uses:
        uv run python scripts/golden_rerun.py --selection flaky
 
    selects ids whose *recent* miss ratio (>50% of last 10 records) is past a
-   threshold, or ids listed manually in data/golden/FLAKY.txt (one id per
-   line, # comments allowed), then reruns them with a higher attempt budget
-   and prints a per-id miss-count table after.
+   threshold (no manual list: the history ledger is the single source), then
+   reruns them with a higher attempt budget and prints a per-id miss-count
+   table after.
 
 Also a shared quality check: `--selection list` shows every id with its
-computed recent-miss stats, so the flaky adjudication is transparent before
-you freeze it into FLAKY.txt (or delete it).
+computed recent-miss stats, so the flaky selection is transparent.
 
 Needs the LLM (:8080) and nothing else, like the golden pytest.
 """
@@ -39,7 +38,6 @@ from pgrag.agentic.eval import GOLDEN_DIR, load_case, normalize, run_case
 from pgrag.agentic.loop import DEFAULT_MAX_ROUNDS
 
 HISTORY_FILE = GOLDEN_DIR / "history.jsonl"
-FLAKY_FILE = GOLDEN_DIR / "FLAKY.txt"
 TRACE_DIR = Path("data/retrieval_traces")
 
 # How many of the most recent records per id the flaky ratio considers.
@@ -83,25 +81,15 @@ def record_history(outcome: dict, path: Path = HISTORY_FILE) -> None:
 
 def flaky_ids(
     history: list[dict] | None = None,
-    manual_file: Path = FLAKY_FILE,
     window: int = _RECENT_WINDOW,
     threshold: float = _FLAKY_MISSING_SHARE,
-    explicit_manual: bool = False,
 ) -> list[str]:
-    """Ids that keep missing. Two sources, unioned:
+    """Ids that keep missing: of the LAST `window` records per id, share missing
+    > threshold. Order is by recency (their most recent record's ts desc —
+    freshest pain first).
 
-    - derived: of the LAST `window` records per id, share missing > threshold.
-    - manual: ids listed in data/golden/FLAKY.txt (optional, comment lines
-      start '#'). Only consulted when `explicit_manual` is True — otherwise
-      manual picks would surprise.
-
-    Ids with no `data/golden/<id>.json` are dropped from both sources: the
-    ledger and FLAKY.txt outlive deleted goldens, and a deleted id must not
-    print (or read) as flaky.
-
-    Sorts derived before manual; both id order stable by recency (their most
-    recent record's ts desc — freshest pain first).
-    """
+    Ids with no `data/golden/<id>.json` are dropped: the history ledger outlives
+    deleted goldens, and a deleted id must not print (or read) as flaky."""
     history = load_history() if history is None else history
     by_id: dict[str, list[dict]] = collections.defaultdict(list)
     for rec in history:
@@ -117,24 +105,9 @@ def flaky_ids(
         if share > threshold:
             derived.append((recent[-1].get("ts", ""), gid))
     derived.sort(reverse=True)  # freshest-missing first
-    derived_ids = [gid for _, gid in derived]
-
-    manual_ids: list[str] = []
-    if explicit_manual and manual_file.exists():
-        for line in manual_file.read_text(encoding="utf8").splitlines():
-            gid = line.strip()
-            if gid and not gid.startswith("#"):
-                manual_ids.append(gid)
 
     have = set(all_golden_ids())
-    seen: set[str] = set()
-    out: list[str] = []
-    for gid in derived_ids + manual_ids:
-        if gid in seen or gid not in have:
-            continue
-        seen.add(gid)
-        out.append(gid)
-    return out
+    return [gid for _, gid in derived if gid in have]
 
 
 def miss_stats(history: list[dict] | None = None) -> list[tuple]:
@@ -206,10 +179,10 @@ def resolve_cases(args) -> list[dict]:
     every = all_golden_ids()
 
     if args.selection == "flaky":
-        ids = flaky_ids(explicit_manual=True)
+        ids = flaky_ids()
         if not ids:
             print(
-                "No flaky ids (history + FLAKY.txt empty / ratios below "
+                "No flaky ids (history empty / ratios below "
                 f"{_FLAKY_MISSING_SHARE:.0%}). Run --selection list to audit."
             )
             return []

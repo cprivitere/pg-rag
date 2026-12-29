@@ -335,9 +335,10 @@ a review round.
   scheduler persists state to `data/curator_state.json` and rebuilds docs on
   change. Deterministic by design — no LLM, so curated docs are stable anchors.
 - `scripts/golden_check.py` — fact-presence golden eval through the loop →
-  `data/agentic_eval_report.json`; `scripts/golden_rerun.py` — quick named-case
-  rerun + flaky focus (`mise golden-one`/`golden-flaky`; appends miss history to
-  `data/golden/history.jsonl`); `scripts/agentic_tune.py` — tuning sweeps.
+  `data/agentic_eval_report.json` (also appends per-case records to
+  `data/golden/history.jsonl`); `scripts/golden_rerun.py` — quick named-case
+  rerun + flaky focus (`mise golden-one`/`golden-flaky`, same history ledger);
+  `scripts/agentic_tune.py` — tuning sweeps.
 - `scripts/build_sqlstore.py` — SQLite store build (CDN + wiki + generated
   corpus + session + glogger); `scripts/agentic_chat.py` — agentic CLI chat (+ pre-chat sync).
 - `scripts/review_facts.py` — the read-only facts sheet a review pass pastes into
@@ -412,9 +413,9 @@ a review round.
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **724 collected / 86 deselected / 638 default** (asserted by `mise drift`
+  **728 collected / 86 deselected / 642 default** (asserted by `mise drift`
   against a real collection) — the 86 being 16 data-heavy tests + the 70
-  parametrized golden cases, so the default offline run leaves **638** (one POSIX-only port-owner case skips on Windows) — all
+  parametrized golden cases, so the default offline run leaves **642** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only
   suite that needs any server.
 - **Golden eval** (`tests/test_golden_check.py`): parametrized over

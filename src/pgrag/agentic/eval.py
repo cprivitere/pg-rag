@@ -111,6 +111,7 @@ def run_case(
     """
     gen = dict(EVAL_GENERATION if generation is None else generation)
     started = time.time()
+    attempts = 1
     try:
         result = run_loop(
             golden["question"],
@@ -122,6 +123,7 @@ def run_case(
         answer = result["answer"]
         misses = missing_facts(golden, normalize(answer))
         if retry and not golden.get("xfail") and (misses or not normalize(answer).strip()):
+            attempts = 2
             result2 = run_loop(
                 golden["question"],
                 corpus=corpus,
@@ -139,6 +141,7 @@ def run_case(
             "status": "ERROR",
             "rounds": 0,
             "missing": [],
+            "attempts": attempts,
             "answer": "",
             "documents": [],
             "trace_rounds": [],
@@ -154,6 +157,7 @@ def run_case(
         "rounds": result.get("rounds", 0),
         "elapsed_s": round(time.time() - started, 1),
         "missing": misses,
+        "attempts": attempts,
         "answer": answer,
         "documents": result.get("documents") or [],
         "trace_rounds": result.get("trace_rounds") or [],
