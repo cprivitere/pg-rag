@@ -18,6 +18,8 @@ harness (``scripts/golden_check.py``) and the tuning sweeps cannot drift:
   explicitly with ``-m short`` / ``-m long``.
 """
 
+import json
+
 import pytest
 
 from pgrag.agentic import eval as agentic_eval
@@ -88,6 +90,72 @@ def test_run_case_reports_server_error_as_record(monkeypatch):
     assert record["status"] == "ERROR"
     assert "HTTP 500" in record["error"]
     assert record["missing"] == []
+
+
+def test_run_case_records_attempts(monkeypatch):
+    """contract: the retry-once inside run_case is visible as `attempts` (1 or
+    2) so the golden_check history ledger records attempt_n honestly."""
+    calls = {"n": 0}
+
+    def fake_run_loop(*_args, **_kwargs):
+        calls["n"] += 1
+        return {"answer": "nope" if calls["n"] == 1 else "the answer", "rounds": 1}
+
+    monkeypatch.setattr(agentic_eval, "run_loop", fake_run_loop)
+    single = agentic_eval.run_case({"id": "p", "question": "q", "facts": [["answer"]]}, retry=False)
+    assert single["status"] == "FAIL"
+    assert single["attempts"] == 1
+
+    calls["n"] = 0
+    doubled = agentic_eval.run_case({"id": "p", "question": "q", "facts": [["answer"]]})
+    assert calls["n"] == 2
+    assert doubled["status"] == "PASS"
+    assert doubled["attempts"] == 2
+
+
+def test_golden_check_records_history_for_full_runs(tmp_path):
+    """contract: `mise golden` / `mise golden-short` (golden_check) append one
+    ledger record per case so the history-only `mise golden-flaky` sees
+    full-run misses (retiring FLAKY.txt left history as the single source)."""
+    from scripts import golden_check
+
+    report = {
+        "cases": [
+            {"id": "pass-case", "status": "PASS", "missing": [], "attempts": 1},
+            {"id": "fail-case", "status": "FAIL", "missing": ["fact"], "attempts": 2},
+            {"id": "gap-case", "status": "KNOWN-GAP", "missing": ["known"], "attempts": 1},
+            {"id": "xpass-case", "status": "XPASS", "missing": [], "attempts": 1},
+            {
+                "id": "err-case",
+                "status": "ERROR",
+                "missing": [],
+                "error": "HTTP 500",
+                "attempts": 1,
+            },
+        ],
+    }
+    goldens = {
+        "pass-case": {"type": "entity"},
+        "fail-case": {"type": "recipe"},
+        "gap-case": {"type": "comparison"},
+        "xpass-case": {"type": "general"},
+        "err-case": {"type": "entity"},
+    }
+    history = tmp_path / "history.jsonl"
+    golden_check._record_history(report, goldens, history_path=history)
+    records = [json.loads(line) for line in history.read_text(encoding="utf8").splitlines()]
+    by_id = {record["id"]: record for record in records}
+    assert set(by_id) == set(goldens)
+    assert by_id["pass-case"]["missing"] is False
+    assert by_id["fail-case"]["missing"] is True
+    assert by_id["fail-case"]["missing_facts"] == ["fact"]
+    assert by_id["fail-case"]["query_type"] == "recipe"
+    assert by_id["fail-case"]["attempt_n"] == 2
+    assert by_id["gap-case"]["missing"] is True
+    assert by_id["xpass-case"]["missing"] is False
+    assert by_id["err-case"]["missing"] is True
+    assert by_id["err-case"]["missing_facts"][0].startswith("<llm-error:")
+    assert all("ts" in record for record in records)
 
 
 @pytest.mark.slow

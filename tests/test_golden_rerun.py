@@ -37,16 +37,29 @@ def test_flaky_ids_skips_ids_without_a_golden_file(tmp_path, monkeypatch):
 
 
 def test_flaky_ids_is_history_only(tmp_path, monkeypatch):
-    """Manual-list retirement contract: a stray data/golden/FLAKY.txt with no
-    matching history ratio selects nothing (history is the single source)."""
+    """Manual-list retirement contract at the CLI selection layer: a stray
+    data/golden/FLAKY.txt selects nothing when the history ratio is clean, and
+    a >50% history ratio does select — both through resolve_cases (`--selection
+    flaky`), with the ledger and golden dir redirected to tmp."""
     monkeypatch.setattr(golden_rerun, "GOLDEN_DIR", tmp_path)
-    (tmp_path / "kept.json").write_text("{}", encoding="utf8")
+    (tmp_path / "kept.json").write_text('{"id": "kept", "type": "entity"}', encoding="utf8")
     (tmp_path / "FLAKY.txt").write_text("kept\n", encoding="utf8")
-    (tmp_path / "history.jsonl").write_text(
-        '{"id": "kept", "missing": false, "ts": "2026-01-01T00:00:00+00:00"}\n',
-        encoding="utf8",
+    monkeypatch.setattr(
+        golden_rerun,
+        "load_case",
+        lambda gid: {"id": gid, "type": "entity", "facts": [["x"]]},
     )
+    args = SimpleNamespace(selection="flaky", type=None, max_facts=None)
+
+    clean_history = [{"id": "kept", "missing": False, "ts": "2026-01-01T00:00:00+00:00"}]
+    monkeypatch.setattr(golden_rerun, "load_history", lambda: clean_history)
     assert golden_rerun.flaky_ids() == []
+    assert golden_rerun.resolve_cases(args) == []
+
+    miss_history = [{"id": "kept", "missing": True, "ts": "2026-01-02T00:00:00+00:00"}]
+    monkeypatch.setattr(golden_rerun, "load_history", lambda: miss_history)
+    assert golden_rerun.flaky_ids() == ["kept"]
+    assert [c["id"] for c in golden_rerun.resolve_cases(args)] == ["kept"]
 
 
 def test_type_filter_accepts_comma_separated_types():

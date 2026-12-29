@@ -355,10 +355,17 @@ test (prove the source is fine) or recording a deliberate contract change
   `mise golden-type recipe entity` passes multiple types in one `uv run` task
   (no PowerShell loop).
   `history.jsonl` is an accumulating ledger, **not a build output** —
-  its tests use tmp paths only. Note: the classic harness's offline rerun and
+  its tests use tmp paths only. `scripts/golden_check.py` (`mise golden` /
+  `mise golden-short`) appends the same-shape record per case via
+  `_record_history` (missing = the case missed or the harness errored;
+  KNOWN-GAP counts missing, XPASS counts as a pass; `attempt_n` from
+  `run_case`'s `attempts` 1/2), so full golden runs feed the history-only
+  `flaky` selection too. Note: the classic harness's offline rerun and
   xfail-gate tests were deleted with the dense path: the run/record path is
-  exercised via the CLI, while the audit/selection filters (`audit_rows`,
-  `flaky_ids`, `_parse_types`) are unit-tested offline in `test_golden_rerun.py`.
+  exercised via the CLI, while `golden_check._record_history`, `run_case`'s
+  `attempts`, the audit/selection filters (`audit_rows`, `flaky_ids`,
+  `_parse_types`) are unit-tested offline in `test_golden_check.py` /
+  `test_golden_rerun.py`.
 
 ### L7 — LLM client
 

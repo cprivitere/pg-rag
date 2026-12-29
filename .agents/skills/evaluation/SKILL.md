@@ -107,9 +107,11 @@ stay local by decision and do not run in CI (they need LLM :8080).
   comma-joined into a single `--type` run).
 - `mise golden-flaky` / `mise golden-flaky-list` — focus on ids whose recent-10
   miss-share exceeds 50% (history is the single source), or audit every
-  id's share. Every run appends a `{id, missing, missing_facts, query_type,
-  attempt_n, ts}` record to `data/golden/history.jsonl` (an accumulating ledger,
-  not a build output).
+  id's share. Every golden run appends a `{id, missing, missing_facts,
+  query_type, attempt_n, ts}` record per case to `data/golden/history.jsonl` —
+  `mise golden` / `mise golden-short` via `scripts/golden_check.py`, and
+  `mise golden-one` / `golden-type` / `golden-flaky` via
+  `scripts/golden_rerun.py` (an accumulating ledger, not a build output).
 
 ### Timing (read this before you wait on a run)
 

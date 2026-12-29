@@ -5,7 +5,7 @@ description: Regression-triage and test discipline for pg-rag — how to decide 
 
 # testing — regression triage & test discipline
 
-**725 collected / 86 deselected / 639 default** (the
+**727 collected / 86 deselected / 641 default** (the
 default `not slow` marker deselects 86: 16 data-heavy tests + the 70
 parametrized golden cases; one POSIX-only port-owner case skips on Windows) —
 collection. Everything is

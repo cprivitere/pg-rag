@@ -16,6 +16,11 @@ Usage:
 received) or RET-side (never retrieved) using the exact text the loop fed the
 model — that is the line between "the loop must fetch better" and "the model
 must extract better".
+
+Every run also appends one record per case to ``data/golden/history.jsonl``
+(the same {id, missing, missing_facts, query_type, attempt_n, ts} shape
+``scripts/golden_rerun.py`` writes), so full `mise golden` / `mise golden-short`
+runs feed the history-driven ``mise golden-flaky`` selection.
 """
 
 import argparse
@@ -32,6 +37,36 @@ def _matches(golden: dict, args) -> bool:
     return (args.type is None or golden.get("type") == args.type) and (
         args.max_facts is None or len(golden["facts"]) <= args.max_facts
     )
+
+
+def _record_history(report: dict, goldens: dict, *, history_path: Path | None = None) -> None:
+    """Append one ledger record per case to ``data/golden/history.jsonl``.
+
+    Same outcome shape ``scripts/golden_rerun.py`` writes (missing = the case
+    missed, or the harness errored so the case was never checked; KNOWN-GAP
+    misses count as missing, XPASS counts as a pass), so `mise golden` /
+    `mise golden-short` runs feed the history-only ``mise golden-flaky``
+    selection. Tests pass a tmp ``history_path``."""
+    from scripts import golden_rerun
+
+    path = history_path or golden_rerun.HISTORY_FILE
+    for record in report["cases"]:
+        golden = goldens.get(record["id"], {})
+        error = record.get("status") == "ERROR"
+        missing = bool(record.get("missing")) or error
+        missing_facts = list(record.get("missing") or [])
+        if error:
+            missing_facts = [f"<llm-error: {record.get('error', 'unknown')}>"]
+        golden_rerun.record_history(
+            {
+                "id": record["id"],
+                "missing": missing,
+                "missing_facts": missing_facts,
+                "query_type": golden.get("type", "?"),
+                "attempt_n": record.get("attempts", 1),
+            },
+            path=path,
+        )
 
 
 def _print_case(record: dict, golden: dict, diagnose: bool) -> None:
@@ -182,6 +217,7 @@ def main() -> None:
         store=args.store,
         on_case=lambda record: _print_case(record, goldens[record["id"]], args.diagnose),
     )
+    _record_history(report, goldens)
     report_path = agentic_eval.write_report(report, Path(args.report))
     if os.environ.get("PGRAG_TRACE") == "1":
         _write_traces(report)
