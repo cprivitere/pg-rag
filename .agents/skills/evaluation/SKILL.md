@@ -36,7 +36,7 @@ Each file:
 - `store: true` marks a case whose facts live in the SQLite store (glogger play
   history). The loop reads the store, so it runs through the same path — there
   is no separate store-only harness anymore.
-- 69 files exist today (22 entity / 34 general / 8 recipe / 5 comparison),
+- 70 files exist today (22 entity / 34 general / 8 recipe / 6 comparison),
   spanning recipes-by-ingredient, level-gated crafting, item acquisition/drops,
   ability lookups, comparisons, quest requirements, wiki lore, wiki how-to
   assembly, and player-state audits. 12 store-only cases (player facts,

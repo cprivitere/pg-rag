@@ -473,7 +473,7 @@ a review round.
 ## Testing & QA
 
 - **Framework**: pytest via `uv run pytest`; the counts this doc quotes are
-  **696 collected / 85 deselected / 611 default** (asserted by `mise drift`
+  **697 collected / 86 deselected / 611 default** (asserted by `mise drift`
   against a real collection) — the 85 being 16 data-heavy tests + the 69
   parametrized golden cases, so the default offline run leaves **611** (one POSIX-only port-owner case skips on Windows) — all
   offline (temp-dir integration, mocked servers). The golden gate is the only

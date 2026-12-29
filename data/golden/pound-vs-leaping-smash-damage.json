@@ -1,0 +1,19 @@
+{
+  "id": "pound-vs-leaping-smash-damage",
+  "question": "Which deals more direct damage at base, Pound or Leaping Smash (Hammer)?",
+  "type": "comparison",
+  "facts": [
+    [
+      "Leaping Smash"
+    ],
+    [
+      "16"
+    ],
+    [
+      "Pound"
+    ],
+    [
+      "12"
+    ]
+  ]
+}
