@@ -19,7 +19,7 @@ to actually free :8080).
 `run_loop`), not the deleted one-shot dense pipeline. Generation is pinned to
 `EVAL_GENERATION = {"temperature": 0, "seed": 0}` in `pgrag.agentic.eval`. All
 "facts missing" numbers below are historical single-draw measurements on the
-older pipeline harness at set sizes that have since grown to 69; they are kept
+older pipeline harness at set sizes that have since grown to 70; they are kept
 as comparative evidence for model/flag choices, not as current golden verdicts.
 
 ## Common flags (all models)
@@ -232,7 +232,7 @@ that is in the fed context), not a retrieval gap.
 Single-draw reasoning-ON measurements on older sets (38–61 cases as noted per
 row). The deterministic reasoning-OFF re-baseline above supersedes the top-two
 numbers (gemma 8, qwen 12 — not 7 vs 8). Ornith is not ranked here: its 0-missing
-record is a 38-case single sample, not the current 69-case gate.
+record is a 38-case single sample, not the current 70-case gate.
 
 | rank | model | missing | FAIL | VRAM |
 |---|---|---|---|---|

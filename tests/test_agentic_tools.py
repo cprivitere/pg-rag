@@ -1117,13 +1117,16 @@ def test_corpus_search_tokenizer_and_empty(store):
 
 
 def _routing_store(tmp_path):
-    """Tiny store for exact-name recipe routing: a scroll item bestowing a
-    recipe, a product item, a hyphenated name colliding with a shorter item
-    name ('Sugar' inside 'Sugar-Laced'), and an earlier item whose internal
-    alias equals a later item's display name (the Hellfreeze case)."""
+    """Tiny store for exact-name recipe routing: scroll items bestowing
+    recipes (including a 12-recipe cap case), product items, a hyphenated name
+    colliding with a shorter item name ('Sugar' inside 'Sugar-Laced'), duplicate
+    display names, an earlier item whose internal alias equals a later item's
+    display name (the Hellfreeze case), a 4-char and a 3-char item name, a
+    typographic-apostrophe name, and an exactly-4-producer item."""
     root = tmp_path / "routing"
     cdn = root / "cdn"
     cdn.mkdir(parents=True)
+    batch = [f"BatchRecipe{i}" for i in range(12)]
     (cdn / "items.json").write_text(
         json.dumps(
             {
@@ -1136,6 +1139,12 @@ def _routing_store(tmp_path):
                 "item_105": {"Name": "Byproduct Thing", "Value": 1},
                 "item_106": {"Name": "Crafted Thing", "Value": 2},
                 "item_107": {"Name": "Broken Thing", "Value": 3},
+                "item_108": {"Name": "Lace", "BestowRecipes": ["LaceRecipe"]},
+                "item_109": {"Name": "Ink", "BestowRecipes": ["InkRecipe"]},
+                "item_110": {"Name": "Quadruple Widget", "Value": 4},
+                "item_111": {"Name": "Batch Scroll", "BestowRecipes": batch},
+                "item_112": {"Name": "Crafted Thing", "Value": 6},
+                "item_113": {"Name": "Tester's Charm", "BestowRecipes": ["CharmRecipe"]},
             }
         ),
         encoding="utf-8",
@@ -1147,46 +1156,83 @@ def _routing_store(tmp_path):
                 # (> _MAX_PRODUCER_RECIPES) must not route producer docs.
                 "item_105": {
                     "entries": [
-                        {"type": "Recipe", "recipeId": rid} for rid in (500, 503, 504, 505, 506)
+                        {"type": "Recipe", "recipeId": rid} for rid in (500, 503, 504, 505, 510)
                     ],
                 },
-                # A normal crafted item (1 recipe) routes it.
+                # A normal crafted product (1 recipe) routes it.
                 "item_106": {"entries": [{"type": "Recipe", "recipeId": 502}]},
+                # Exactly _MAX_PRODUCER_RECIPES producers still route.
+                "item_110": {
+                    "entries": [
+                        {"type": "Recipe", "recipeId": rid} for rid in (500, 501, 502, 503)
+                    ],
+                },
+                # Duplicate display name ('Crafted Thing'): both items route.
+                "item_112": {"entries": [{"type": "Recipe", "recipeId": 501}]},
             }
         ),
         encoding="utf-8",
     )
-    (cdn / "recipes.json").write_text(
-        json.dumps(
-            {
-                "recipe_500": {
-                    "Name": "Test Product",
-                    "InternalName": "TestRecipe",
-                    "Skill": "Cooking",
-                    "SkillLevelReq": 5,
-                    "Ingredients": [{"ItemCode": 101, "StackSize": 2}],
-                    "ResultItems": [{"ItemCode": 102, "StackSize": 1}],
-                },
-                "recipe_501": {
-                    "Name": "Sugar-Laced Apple",
-                    "InternalName": "SugarAppleRecipe",
-                    "Skill": "Cooking",
-                    "SkillLevelReq": 3,
-                    "Ingredients": [{"ItemCode": 103, "StackSize": 1}],
-                    "ResultItems": [{"ItemCode": 104, "StackSize": 1}],
-                },
-                "recipe_502": {
-                    "Name": "Gloop",
-                    "InternalName": "GloopRecipe",
-                    "Skill": "Cooking",
-                    "SkillLevelReq": 1,
-                    "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
-                    "ResultItems": [],
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    recipes = {
+        "recipe_500": {
+            "Name": "Test Product",
+            "InternalName": "TestRecipe",
+            "Skill": "Cooking",
+            "SkillLevelReq": 5,
+            "Ingredients": [{"ItemCode": 101, "StackSize": 2}],
+            "ResultItems": [{"ItemCode": 102, "StackSize": 1}],
+        },
+        "recipe_501": {
+            "Name": "Sugar-Laced Apple",
+            "InternalName": "SugarAppleRecipe",
+            "Skill": "Cooking",
+            "SkillLevelReq": 3,
+            "Ingredients": [{"ItemCode": 103, "StackSize": 1}],
+            "ResultItems": [{"ItemCode": 104, "StackSize": 1}],
+        },
+        "recipe_502": {
+            "Name": "Gloop",
+            "InternalName": "GloopRecipe",
+            "Skill": "Cooking",
+            "SkillLevelReq": 1,
+            "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
+            "ResultItems": [],
+        },
+        "recipe_503": {
+            "Name": "Zz P 1",
+            "InternalName": "LaceRecipe",
+            "Skill": "Cooking",
+            "SkillLevelReq": 1,
+            "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
+            "ResultItems": [],
+        },
+        "recipe_504": {
+            "Name": "Zz P 2",
+            "InternalName": "InkRecipe",
+            "Skill": "Cooking",
+            "SkillLevelReq": 1,
+            "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
+            "ResultItems": [],
+        },
+        "recipe_505": {
+            "Name": "Zz P 5",
+            "InternalName": "CharmRecipe",
+            "Skill": "Cooking",
+            "SkillLevelReq": 1,
+            "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
+            "ResultItems": [],
+        },
+    }
+    for i in range(12):
+        recipes[f"recipe_{510 + i}"] = {
+            "Name": f"Zz{i} Dish",
+            "InternalName": batch[i],
+            "Skill": "Cooking",
+            "SkillLevelReq": 1,
+            "Ingredients": [{"ItemCode": 101, "StackSize": 1}],
+            "ResultItems": [],
+        }
+    (cdn / "recipes.json").write_text(json.dumps(recipes), encoding="utf-8")
     db = root / "store.db"
     build_store(
         db_path=str(db),
@@ -1207,18 +1253,26 @@ def _recipe_hits(out: str) -> list[str]:
     ]
 
 
-def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(tmp_path, _isolated_wiki_cache):
+def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(
+    tmp_path, _isolated_wiki_cache, monkeypatch
+):
     """contract: a question naming recipe scrolls/items gets each named
     entity's per-recipe docs listed FIRST (ingredient names + the v26
     'Item codes (…)' line), with the bm25 hits kept behind them — family-level
     FTS rows alone never carried the per-recipe docs, so answers quoted raw
     item codes. Routing is isolated per mechanism: a scroll-only question
-    routes only through bestow_recipes; exact whole-phrase match only ('Sugar'
-    must not match inside 'Sugar-Laced'); order follows each entity's first
-    valid mention; a generic byproduct made by more than
-    _MAX_PRODUCER_RECIPES recipes does not route its producers; an earlier
-    item's internal-name alias never shadows a later item's display name; a
-    malformed sources entry is ignored rather than raised."""
+    routes only through bestow_recipes; case/whitespace and typographic
+    apostrophes normalize; exact whole-phrase match only ('Sugar' must not
+    match inside 'Sugar-Laced'; a 4-char name matches, a 3-char name never,
+    left word-boundary holds); order follows each entity's first valid mention;
+    producer routing covers duplicate display-name items, routes at exactly
+    _MAX_PRODUCER_RECIPES producers and skips a byproduct above it; an earlier
+    item's internal-name alias never shadows a later display name; the routed
+    list is capped at _ROUTED_RECIPE_LIMIT; a malformed sources entry is
+    ignored rather than raised; a saturated entity-candidate list falls back
+    to scanning every name."""
+    import pgrag.agentic.tools as tools
+
     db = _routing_store(tmp_path)
     conn = sqlite3.connect(db)
     # Malformed sources.entries JSON (null) must be ignored by routing, not
@@ -1227,13 +1281,27 @@ def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(tmp_path, _is
     conn.commit()
     conn.close()
 
-    # Scroll-only question: routes ONLY via bestow_recipes (no product named).
+    def routed(query: str) -> list[int]:
+        rconn = sqlite3.connect(db)
+        try:
+            return tools._routed_recipe_ids(rconn, query, tools._fts_query(query))
+        finally:
+            rconn.close()
+
+    # Scroll-only question: routes ONLY via bestow_recipes (no product named);
+    # the bm25 hit (item_100) is kept behind the routed recipe doc.
     out = execute_tool(str(db), "corpus_search", {"query": "What does Test Scroll teach?", "k": 2})
     assert out.splitlines()[0].endswith("results:")
     assert out.splitlines()[1].startswith("- recipe_500 | Test Product (recipes) | ")
     assert "Test Ingredient x2" in out
     assert "Item codes (ingredients: 101; results: 102)." in out
     assert out.count("- recipe_500 |") == 1  # deduped against the bm25 hits
+    assert "- item_100 | " in out  # bm25 hits are led, never dropped
+    assert out.index("- recipe_500 |") < out.index("- item_100 | ")
+    assert routed("What does Test Scroll teach?") == [500]
+
+    # Case/whitespace-normalized mention still matches.
+    assert routed("What does   TEST    SCROLL teach?") == [500]
 
     # Exact whole-phrase match: 'Sugar' must not match inside 'Sugar-Laced'.
     out2 = execute_tool(
@@ -1241,31 +1309,46 @@ def test_corpus_search_routes_named_recipe_entities_to_recipe_docs(tmp_path, _is
     )
     assert _recipe_hits(out2) == ["recipe_501"]
     assert "Item codes (ingredients: 103; results: 104)." in out2
+    assert routed("What does Sugar-Laced Apple need?") == [501]
 
     # Mention order follows the first VALID offset: 'Sugar' only matches at the
     # standalone mention, after 'Test Scroll', not inside 'Sugar-Laced'.
-    out3 = execute_tool(
-        str(db),
-        "corpus_search",
-        {"query": "Compare Sugar-Laced Apple and Test Scroll and Sugar.", "k": 2},
-    )
-    assert _recipe_hits(out3)[:3] == ["recipe_501", "recipe_500", "recipe_502"]
+    assert routed("Compare Sugar-Laced Apple and Test Scroll and Sugar.") == [501, 500, 502]
 
-    # Producer routing: a normal crafted product (1 source recipe) routes its
-    # recipe; a generic byproduct made by > _MAX_PRODUCER_RECIPES recipes does
-    # not; 'Crafted Thing' resolves to its display-name item, not item_99's
-    # internal alias.
-    out4 = execute_tool(
-        str(db),
-        "corpus_search",
-        {"query": "What is Byproduct Thing and Crafted Thing?", "k": 2},
-    )
-    assert _recipe_hits(out4) == ["recipe_502"]
+    # Producer routing: both duplicate 'Crafted Thing' items route their
+    # recipes (502 then 501) and 'Crafted Thing' resolves to its display-name
+    # item, not item_99's internal alias; the >4-producer byproduct is skipped.
+    q_prod = "What is Byproduct Thing and Crafted Thing?"
+    out4 = execute_tool(str(db), "corpus_search", {"query": q_prod, "k": 2})
+    assert _recipe_hits(out4)[:2] == ["recipe_502", "recipe_501"]
+    assert routed(q_prod) == [502, 501]
+
+    # Exactly _MAX_PRODUCER_RECIPES producers still route.
+    assert routed("What is Quadruple Widget?") == [500, 501, 502, 503]
+
+    # 4-char name routes; 3-char name never matches; left boundary holds.
+    assert routed("What does Lace teach?") == [503]
+    assert tools._name_match_offset("lace", "what does necklace teach?") == -1
+    assert routed("What does Ink teach?") == []
+
+    # Typographic apostrophe folds to ASCII ('Tester\u2019s Charm').
+    assert routed("What does Tester\u2019s Charm teach?") == [505]
+
+    # Cap: a scroll bestowing 12 recipes routes at most _ROUTED_RECIPE_LIMIT.
+    assert routed("What does Batch Scroll teach?") == [510 + i for i in range(10)]
 
     # Malformed sources.entries JSON (null row inserted above) must be ignored.
     out5 = execute_tool(str(db), "corpus_search", {"query": "What is Broken Thing?", "k": 2})
     assert out5.splitlines()[0].endswith("results:")
     assert "corpus_search error:" not in out5
+    assert routed("What is Broken Thing?") == []
+
+    # Saturated entity-candidate list: falls back to scanning every name.
+    monkeypatch.setattr(tools, "_ENTITY_CANDIDATE_LIMIT", 1)
+    out_fb = execute_tool(
+        str(db), "corpus_search", {"query": "What does Test Scroll teach?", "k": 1}
+    )
+    assert _recipe_hits(out_fb) == ["recipe_500"]
 
 
 def test_corpus_search_failures_are_error_strings(tmp_path):
