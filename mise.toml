@@ -348,6 +348,6 @@ ruff = "latest"
 # fails to load it). Vulkan assets exist for Linux/Windows only; an os-filtered
 # tool is skipped elsewhere, so on macOS install llama-server manually.
 "llama.cpp" = { version = "latest", matching = "vulkan", os = ["linux", "windows"] }
-"github:jdx/arbitre" = "latest"
 "github:boostsecurityio/poutine" = { version = "latest", os = ["linux", "macos"] }
 "github:bretfisher/gasa" = "latest"
+arbitre = "latest"
