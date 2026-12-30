@@ -15,6 +15,7 @@ OVERLAY_FILES); it is intentionally NOT a ``pgrag build-*`` CLI subcommand.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -22,7 +23,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from pgrag.config import CDN_DIR, WIKI_DIR
+from pgrag.config import CDN_DIR, CURATED_DIR, DOCUMENTS_VERSION, PROJECT_ROOT, WIKI_DIR
 from pgrag.loaders.cdn_loader import load_database
 from pgrag.loaders.database import GameDatabase
 from pgrag.loaders.wiki_loader import load_wiki
@@ -153,6 +154,8 @@ CREATE TABLE IF NOT EXISTS player_items (
     storage TEXT, stack INTEGER, value REAL, imbue_power TEXT,
     imbue_tier INTEGER, seq INTEGER, report TEXT,
     PRIMARY KEY (character, server, ts, type_id, name, storage, seq));
+
+CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
 # FTS5 table over searchable entity names/descriptions/keywords.
@@ -273,12 +276,11 @@ def _ingest_cdn(conn: sqlite3.Connection, cdn_dir: Path, tables=None) -> dict[st
 
     # ---- items ----
     rows = _rows("items")
-    for key, rec in rows.items():
-        code = int(key.rsplit("_", 1)[-1])
-        cur.execute(
-            "INSERT OR REPLACE INTO items VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+    cur.executemany(
+        "INSERT OR REPLACE INTO items VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        [
             (
-                code,
+                int(key.rsplit("_", 1)[-1]),
                 rec.get("Name"),
                 rec.get("InternalName"),
                 _join(_lint_free(rec.get("Keywords"))),
@@ -290,17 +292,19 @@ def _ingest_cdn(conn: sqlite3.Connection, cdn_dir: Path, tables=None) -> dict[st
                 _join(rec.get("EffectDescs") or []),
                 _join(rec.get("BestowRecipes") or []),
                 json.dumps(rec, ensure_ascii=False),
-            ),
-        )
+            )
+            for key, rec in rows.items()
+        ],
+    )
     counts["items"] = len(rows)
 
     # ---- recipes + ingredients ----
     rows = _rows("recipes")
-    n_ing = 0
+    recipe_rows = []
+    ingredient_rows = []
     for key, rec in rows.items():
         rid = int(key.rsplit("_", 1)[-1])
-        cur.execute(
-            "INSERT OR REPLACE INTO recipes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        recipe_rows.append(
             (
                 rid,
                 rec.get("Name"),
@@ -320,14 +324,13 @@ def _ingest_cdn(conn: sqlite3.Connection, cdn_dir: Path, tables=None) -> dict[st
                 rec.get("PrereqRecipe"),
                 _join(_lint_free(rec.get("Keywords"))),
                 json.dumps(rec, ensure_ascii=False),
-            ),
+            )
         )
         for seq, ing in enumerate(rec.get("Ingredients") or []):
             # Ingredients without ItemCode keep their ItemKeys/Desc (pg-data:
             # missing field ≠ invalid record) — columns exist, NULL is fine.
             item_keys = ing.get("ItemKeys")
-            cur.execute(
-                "INSERT OR REPLACE INTO ingredients VALUES (?,?,?,?,?,?)",
+            ingredient_rows.append(
                 (
                     rid,
                     seq,
@@ -335,21 +338,27 @@ def _ingest_cdn(conn: sqlite3.Connection, cdn_dir: Path, tables=None) -> dict[st
                     _join(item_keys) if isinstance(item_keys, list) else item_keys,
                     ing.get("Desc"),
                     ing.get("StackSize"),
-                ),
+                )
             )
-            n_ing += 1
+    cur.executemany(
+        "INSERT OR REPLACE INTO recipes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        recipe_rows,
+    )
+    if ingredient_rows:
+        cur.executemany(
+            "INSERT OR REPLACE INTO ingredients VALUES (?,?,?,?,?,?)",
+            ingredient_rows,
+        )
     counts["recipes"] = len(rows)
-    counts["ingredients"] = n_ing
+    counts["ingredients"] = len(ingredient_rows)
 
     # ---- abilities ----
     rows = _rows("abilities")
-    for key, rec in rows.items():
-        aid = int(key.rsplit("_", 1)[-1])
-        pve = rec.get("PvE") or {}
-        cur.execute(
-            "INSERT OR REPLACE INTO abilities VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    cur.executemany(
+        "INSERT OR REPLACE INTO abilities VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [
             (
-                aid,
+                int(key.rsplit("_", 1)[-1]),
                 rec.get("Name"),
                 rec.get("InternalName"),
                 rec.get("Skill"),
@@ -358,20 +367,21 @@ def _ingest_cdn(conn: sqlite3.Connection, cdn_dir: Path, tables=None) -> dict[st
                 rec.get("Description"),
                 _join(_lint_free(rec.get("Keywords"))),
                 rec.get("ResetTime"),
-                pve.get("PowerCost"),
+                (rec.get("PvE") or {}).get("PowerCost"),
                 json.dumps(rec, ensure_ascii=False),
-            ),
-        )
+            )
+            for key, rec in rows.items()
+        ],
+    )
     counts["abilities"] = len(rows)
 
     # ---- quests ----
     rows = _rows("quests")
-    for key, rec in rows.items():
-        qid = int(key.rsplit("_", 1)[-1])
-        cur.execute(
-            "INSERT OR REPLACE INTO quests VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    cur.executemany(
+        "INSERT OR REPLACE INTO quests VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [
             (
-                qid,
+                int(key.rsplit("_", 1)[-1]),
                 rec.get("Name"),
                 rec.get("InternalName"),
                 rec.get("Description"),
@@ -384,16 +394,17 @@ def _ingest_cdn(conn: sqlite3.Connection, cdn_dir: Path, tables=None) -> dict[st
                 rec.get("FavorNpc"),
                 rec.get("DisplayedLocation"),
                 json.dumps(rec, ensure_ascii=False),
-            ),
-        )
+            )
+            for key, rec in rows.items()
+        ],
+    )
     counts["quests"] = len(rows)
 
     # ---- npcs ----
     rows = _rows("npcs")
-    for key, rec in rows.items():
-        gift = rec.get("ItemGifts")
-        cur.execute(
-            "INSERT OR REPLACE INTO npcs VALUES (?,?,?,?,?,?,?,?,?)",
+    cur.executemany(
+        "INSERT OR REPLACE INTO npcs VALUES (?,?,?,?,?,?,?,?,?)",
+        [
             (
                 key,
                 rec.get("Name"),
@@ -402,37 +413,37 @@ def _ingest_cdn(conn: sqlite3.Connection, cdn_dir: Path, tables=None) -> dict[st
                 rec.get("Desc"),
                 json.dumps(rec.get("Services") or [], ensure_ascii=False),
                 json.dumps(rec.get("Preferences") or [], ensure_ascii=False),
-                _join(gift) if isinstance(gift, list) else None,
+                _join(rec.get("ItemGifts")) if isinstance(rec.get("ItemGifts"), list) else None,
                 json.dumps(rec, ensure_ascii=False),
-            ),
-        )
+            )
+            for key, rec in rows.items()
+        ],
+    )
     counts["npcs"] = len(rows)
 
     # ---- effects ----
     rows = _rows("effects")
-    for key, rec in rows.items():
-        eid = int(key.rsplit("_", 1)[-1])
-        dur = rec.get("Duration")
-        cur.execute(
-            "INSERT OR REPLACE INTO effects VALUES (?,?,?,?,?,?)",
+    cur.executemany(
+        "INSERT OR REPLACE INTO effects VALUES (?,?,?,?,?,?)",
+        [
             (
-                eid,
+                int(key.rsplit("_", 1)[-1]),
                 rec.get("Name"),
                 rec.get("Desc"),
                 _join(rec.get("Keywords") or []),
-                _num(dur),
+                _num(rec.get("Duration")),
                 json.dumps(rec, ensure_ascii=False),
-            ),
-        )
+            )
+            for key, rec in rows.items()
+        ],
+    )
     counts["effects"] = len(rows)
 
     # ---- skills ----
     rows = _rows("skills")
-    for key, rec in rows.items():
-        # Display name: Name field, else the record key (40 sub-skills have
-        # no Name; the key IS the canonical name there).
-        cur.execute(
-            "INSERT OR REPLACE INTO skills VALUES (?,?,?,?,?,?,?,?)",
+    cur.executemany(
+        "INSERT OR REPLACE INTO skills VALUES (?,?,?,?,?,?,?,?)",
+        [
             (
                 rec.get("Id"),
                 rec.get("Name") or key,
@@ -445,51 +456,53 @@ def _ingest_cdn(conn: sqlite3.Connection, cdn_dir: Path, tables=None) -> dict[st
                 ),
                 rec.get("XpTable"),
                 json.dumps(rec, ensure_ascii=False),
-            ),
-        )
+            )
+            # Display name: Name field, else the record key (40 sub-skills have
+            # no Name; the key IS the canonical name there).
+            for key, rec in rows.items()
+        ],
+    )
     counts["skills"] = len(rows)
 
-    # ---- xptables ----
+    # ---- xptables + xptable_levels (precomputed per-level + cumulative XP) ----
     rows = _rows("xptables")
+    xptable_rows = []
+    xptable_level_rows = []
     for key, rec in rows.items():
-        cur.execute(
-            "INSERT OR REPLACE INTO xptables VALUES (?,?,?)",
-            (key, rec.get("InternalName"), json.dumps(rec.get("XpAmounts") or [])),
-        )
-    counts["xptables"] = len(rows)
-
-    # ---- xptable_levels (precomputed per-level + cumulative XP) ----
-    n_levels = 0
-    for _key, rec in rows.items():
         amounts = rec.get("XpAmounts") or []
         name = rec.get("InternalName")
+        xptable_rows.append((key, name, json.dumps(amounts)))
         cum = 0
         for i, xp in enumerate(amounts):
             cum += xp
-            cur.execute(
-                "INSERT OR REPLACE INTO xptable_levels VALUES (?,?,?,?)",
-                (name, i + 1, xp, cum),
-            )
-        n_levels += len(amounts)
-    counts["xptable_levels"] = n_levels
+            xptable_level_rows.append((name, i + 1, xp, cum))
+    cur.executemany("INSERT OR REPLACE INTO xptables VALUES (?,?,?)", xptable_rows)
+    if xptable_level_rows:
+        cur.executemany(
+            "INSERT OR REPLACE INTO xptable_levels VALUES (?,?,?,?)",
+            xptable_level_rows,
+        )
+    counts["xptables"] = len(rows)
+    counts["xptable_levels"] = len(xptable_level_rows)
 
     # ---- advancementtables ----
     rows = _rows("advancementtables")
-    for key, rec in rows.items():
-        cur.execute(
-            "INSERT OR REPLACE INTO advancementtables VALUES (?,?,?)",
-            (key, _join(rec.get("Keywords") or []), json.dumps(rec, ensure_ascii=False)),
-        )
+    cur.executemany(
+        "INSERT OR REPLACE INTO advancementtables VALUES (?,?,?)",
+        [
+            (key, _join(rec.get("Keywords") or []), json.dumps(rec, ensure_ascii=False))
+            for key, rec in rows.items()
+        ],
+    )
     counts["advancementtables"] = len(rows)
 
     # ---- tsysclientinfo -> tsys_powers ----
     rows = _rows("tsysclientinfo")
-    for key, rec in rows.items():
-        pid = int(key.rsplit("_", 1)[-1]) if key.rsplit("_", 1)[-1].isdigit() else None
-        cur.execute(
-            "INSERT OR REPLACE INTO tsys_powers VALUES (?,?,?,?,?,?,?,?)",
+    cur.executemany(
+        "INSERT OR REPLACE INTO tsys_powers VALUES (?,?,?,?,?,?,?,?)",
+        [
             (
-                pid,
+                (int(key.rsplit("_", 1)[-1]) if key.rsplit("_", 1)[-1].isdigit() else None),
                 rec.get("InternalName"),
                 rec.get("Skill"),
                 _join(rec.get("Slots") or []),
@@ -497,60 +510,64 @@ def _ingest_cdn(conn: sqlite3.Connection, cdn_dir: Path, tables=None) -> dict[st
                 rec.get("Prefix"),
                 json.dumps(rec.get("Tiers") or {}, ensure_ascii=False),
                 json.dumps(rec, ensure_ascii=False),
-            ),
-        )
+            )
+            for key, rec in rows.items()
+        ],
+    )
     counts["tsys_powers"] = len(rows)
 
     # ---- sources_* ----
-    counts["sources"] = 0
+    source_rows = []
     for table in ("sources_items", "sources_recipes", "sources_abilities"):
         rows = _rows(table)
+        source_kind = table.removeprefix("sources_")
         for key, rec in rows.items():
             for seq, entry in enumerate(rec.get("entries") or []):
-                cur.execute(
-                    "INSERT OR REPLACE INTO sources VALUES (?,?,?,?)",
-                    (
-                        key,
-                        seq,
-                        json.dumps(entry, ensure_ascii=False),
-                        table.removeprefix("sources_"),
-                    ),
-                )
-                counts["sources"] += 1
+                source_rows.append((key, seq, json.dumps(entry, ensure_ascii=False), source_kind))
+    if source_rows:
+        cur.executemany(
+            "INSERT OR REPLACE INTO sources VALUES (?,?,?,?)",
+            source_rows,
+        )
+    counts["sources"] = len(source_rows)
 
     # ---- attributes ----
     rows = _rows("attributes")
-    for key, rec in rows.items():
-        cur.execute(
-            "INSERT OR REPLACE INTO attributes VALUES (?,?,?,?)",
+    cur.executemany(
+        "INSERT OR REPLACE INTO attributes VALUES (?,?,?,?)",
+        [
             (
                 key,
                 rec.get("Label"),
                 _num(rec.get("DefaultValue")),
                 json.dumps(rec, ensure_ascii=False),
-            ),
-        )
+            )
+            for key, rec in rows.items()
+        ],
+    )
     counts["attributes"] = len(rows)
 
     # ---- itemuses ----
     rows = _rows("itemuses")
-    for key, rec in rows.items():
-        cur.execute(
-            "INSERT OR REPLACE INTO itemuses VALUES (?,?,?)",
+    cur.executemany(
+        "INSERT OR REPLACE INTO itemuses VALUES (?,?,?)",
+        [
             (
                 key,
                 json.dumps(rec.get("RecipesThatUseItem") or []),
                 json.dumps(rec, ensure_ascii=False),
-            ),
-        )
+            )
+            for key, rec in rows.items()
+        ],
+    )
     counts["itemuses"] = len(rows)
 
     # ---- generic overflow: every table not hand-mapped above ----
-    overflow = 0
     if tables is not None:
         names = sorted(tables)
     else:
         names = sorted(f.stem.lower() for f in cdn_dir.glob("*.json"))
+    record_rows = []
     for tbl in names:
         if tbl in MAPPED_TABLES:
             continue
@@ -561,17 +578,128 @@ def _ingest_cdn(conn: sqlite3.Connection, cdn_dir: Path, tables=None) -> dict[st
         items = enumerate(data) if isinstance(data, list) else data.items()
         for i, (key, rec) in enumerate(items):
             rec_key = key if isinstance(key, str) else str(i)
-            cur.execute(
-                "INSERT OR REPLACE INTO records VALUES (?,?,?)",
-                (
-                    f"{tbl}:{rec_key}",
-                    tbl,
-                    json.dumps(rec, ensure_ascii=False),
-                ),
-            )
-            overflow += 1
-    counts["records"] = overflow
+            record_rows.append((f"{tbl}:{rec_key}", tbl, json.dumps(rec, ensure_ascii=False)))
+    if record_rows:
+        cur.executemany(
+            "INSERT OR REPLACE INTO records VALUES (?,?,?)",
+            record_rows,
+        )
+    counts["records"] = len(record_rows)
     return counts
+
+
+_STATIC_CODE_FILES = (
+    "src/pgrag/agentic/store.py",
+    "src/pgrag/config.py",
+    "src/pgrag/loaders/cdn_loader.py",
+    "src/pgrag/loaders/database.py",
+    "src/pgrag/loaders/wiki_loader.py",
+)
+_STATIC_FP_KEY = "static_fingerprint"
+_STATIC_COUNTS_KEY = "static_counts"
+
+
+def _static_fingerprint(cdn_dir: Path, wiki_dir: Path) -> str:
+    """Digest of every input the CDN/wiki/corpus half of the store derives from.
+
+    Source files contribute size+mtime (the downloaders replace files
+    atomically); generator code, the tokenizer asset, and DOCUMENTS_VERSION
+    contribute content. A match against ``store_meta`` lets build_store skip
+    the expensive static rebuild and refresh only live session/glogger tables.
+    """
+    h = hashlib.sha256()
+    h.update(f"documents_version={DOCUMENTS_VERSION}\0".encode())
+    root = PROJECT_ROOT
+    code_paths = [root / rel for rel in _STATIC_CODE_FILES]
+    code_paths.extend(sorted((root / "src/pgrag/documents").rglob("*.py")))
+    code_paths.extend(sorted(p for p in (root / "src/pgrag/resources").rglob("*") if p.is_file()))
+    for path in sorted(set(code_paths)):
+        try:
+            rel = path.relative_to(root).as_posix()
+        except ValueError:
+            rel = path.as_posix()
+        try:
+            payload = path.read_bytes()
+        except OSError:
+            payload = b"<missing>"
+        h.update(rel.encode())
+        h.update(b"\0")
+        h.update(payload)
+        h.update(b"\0")
+    for path in sorted(cdn_dir.glob("*.json")):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        h.update(f"cdn:{path.name}:{st.st_size}:{st.st_mtime_ns}\0".encode())
+    if wiki_dir.exists():
+        meta = wiki_dir / ".meta.json"
+        try:
+            st = meta.stat()
+        except OSError:
+            pass
+        else:
+            h.update(f"wiki-meta:{st.st_size}:{st.st_mtime_ns}\0".encode())
+        wiki_entries = []
+        try:
+            with os.scandir(wiki_dir) as it:
+                for entry in it:
+                    if entry.name.endswith(".txt") and entry.is_file():
+                        st = entry.stat()
+                        wiki_entries.append((entry.name, st.st_size, st.st_mtime_ns))
+        except OSError:
+            wiki_entries = []
+        wiki_entries.sort()
+        for name, size, mtime_ns in wiki_entries:
+            h.update(f"wiki:{name}:{size}:{mtime_ns}\0".encode())
+    if CURATED_DIR.exists():
+        for path in sorted(CURATED_DIR.glob("*_curated.txt")):
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            h.update(f"curated:{path.name}:{st.st_size}:{st.st_mtime_ns}\0".encode())
+    return h.hexdigest()
+
+
+def _read_static_state(conn: sqlite3.Connection, fingerprint: str) -> dict[str, int] | None:
+    """Return the recorded static counts if this DB already holds this build."""
+    try:
+        fp_row = conn.execute(
+            "SELECT value FROM store_meta WHERE key = ?", (_STATIC_FP_KEY,)
+        ).fetchone()
+        counts_row = conn.execute(
+            "SELECT value FROM store_meta WHERE key = ?", (_STATIC_COUNTS_KEY,)
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    if not fp_row or fp_row[0] != fingerprint or not counts_row:
+        return None
+    try:
+        counts = json.loads(counts_row[0])
+    except ValueError:
+        return None
+    if not isinstance(counts, dict) or "documents" not in counts:
+        return None
+    for table in ("documents", "items", "wiki_pages"):
+        try:
+            actual = conn.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
+        except sqlite3.Error:
+            return None
+        if actual != counts.get(table):
+            return None
+    return counts
+
+
+def _write_static_state(conn: sqlite3.Connection, fingerprint: str, counts: dict[str, int]) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)",
+        (_STATIC_FP_KEY, fingerprint),
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)",
+        (_STATIC_COUNTS_KEY, json.dumps(counts, sort_keys=True)),
+    )
 
 
 def _entity_names(conn: sqlite3.Connection) -> None:
@@ -611,7 +739,6 @@ def _entity_names(conn: sqlite3.Connection) -> None:
     for _sid, name, desc in cur.fetchall():
         add(name, "skill", f"{name} {desc}")
     cur.executemany("INSERT INTO entity_names VALUES (?,?,?)", rows)
-    conn.commit()
 
 
 def _load_wiki_pages(conn: sqlite3.Connection, db: GameDatabase) -> int:
@@ -620,13 +747,10 @@ def _load_wiki_pages(conn: sqlite3.Connection, db: GameDatabase) -> int:
     Titles come ONLY from .meta.json — never from hashed filenames (RULES #11).
     """
     cur = conn.cursor()
-    for title, text in db.wiki.items():
-        cur.execute(
-            "INSERT OR REPLACE INTO wiki_pages VALUES (?,?,?)",
-            (title, title, text),
-        )
-    conn.commit()
-    return len(db.wiki)
+    rows = [(title, title, text) for title, text in db.wiki.items()]
+    if rows:
+        cur.executemany("INSERT OR REPLACE INTO wiki_pages VALUES (?,?,?)", rows)
+    return len(rows)
 
 
 def _ingest_documents(conn: sqlite3.Connection, db: GameDatabase) -> int:
@@ -639,17 +763,18 @@ def _ingest_documents(conn: sqlite3.Connection, db: GameDatabase) -> int:
     ``DOCUMENTS_VERSION`` — the shape stamp that tells a reader which
     generator rendered each row.
     """
-    from pgrag.config import DOCUMENTS_VERSION
     from pgrag.documents.builder import build_documents
 
     print("  generating documents...")
     documents = build_documents(db)
     print(f"  inserting {len(documents):,} documents...")
     cur = conn.cursor()
-    # Bulk load: bypass per-row FTS triggers, then rebuild FTS once.
+    # Bulk load: bypass per-row FTS triggers, then rebuild FTS once. The
+    # external-content rebuild discards the old index itself, so no separate
+    # documents_fts delete is needed (that delete re-tokenized every row).
     cur.execute("DROP TRIGGER IF EXISTS documents_ai")
     cur.execute("DROP TRIGGER IF EXISTS documents_ad")
-    cur.execute("DELETE FROM documents_fts")
+    cur.execute("DROP INDEX IF EXISTS idx_documents_parent")
     cur.execute("DELETE FROM documents")
     rows = []
     for doc in documents:
@@ -673,6 +798,7 @@ def _ingest_documents(conn: sqlite3.Connection, db: GameDatabase) -> int:
         "VALUES (?,?,?,?,?,?,?,?,?)",
         rows,
     )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_documents_parent ON documents(parent_id)")
     print("  rebuilding documents FTS...")
     cur.execute("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')")
     cur.executescript(
@@ -687,8 +813,9 @@ def _ingest_documents(conn: sqlite3.Connection, db: GameDatabase) -> int:
         END;
         """
     )
+    inserted = cur.execute("SELECT count(*) FROM documents").fetchone()[0]
     conn.commit()
-    return len(rows)
+    return inserted
 
 
 def build_store(
@@ -719,28 +846,37 @@ def build_store(
     try:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
+        # Build-time page cache / temp store: default SQLite cache (2MB) thrashes
+        # on the multi-hundred-MB documents+FTS rewrite; this is connection-local.
+        conn.execute("PRAGMA cache_size=-262144")
+        conn.execute("PRAGMA temp_store=MEMORY")
         conn.executescript(_SCHEMA)
         conn.executescript(_DOCUMENTS_FTS_SCHEMA)
         cols = [r[1] for r in conn.execute("PRAGMA table_info(documents)").fetchall()]
         if "parent_id" not in cols:
             conn.execute("ALTER TABLE documents ADD COLUMN parent_id TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_parent ON documents(parent_id)")
-        db = GameDatabase()
-        if wiki_dir.exists():
-            load_wiki(db, wiki_dir)
+        fingerprint = _static_fingerprint(cdn_dir, wiki_dir)
+        static_counts = _read_static_state(conn, fingerprint)
+        skip_static = static_counts is not None
+        counts: dict[str, int] = {}
+        if skip_static:
+            print(
+                f"Static sources unchanged ({fingerprint[:12]}); skipping CDN/wiki/corpus rebuild."
+            )
+            counts.update(static_counts)
         else:
-            print(f"Wiki dir not found at {wiki_dir}; skipping wiki_pages.")
-            db.wiki = {}
-            db.wiki_mtimes = {}
-        load_database(db, cdn_dir)
-        print("Ingesting CDN tables...")
-        counts = _ingest_cdn(conn, cdn_dir, db.tables)
-
-        if wiki_dir.exists():
-            print("Ingesting wiki pages...")
-            counts["wiki_pages"] = _load_wiki_pages(conn, db)
-        else:
-            counts["wiki_pages"] = 0
+            db = GameDatabase()
+            if wiki_dir.exists():
+                load_wiki(db, wiki_dir)
+            else:
+                print(f"Wiki dir not found at {wiki_dir}; skipping wiki_pages.")
+                db.wiki = {}
+                db.wiki_mtimes = {}
+            load_database(db, cdn_dir)
+            print("Ingesting CDN tables...")
+            counts = _ingest_cdn(conn, cdn_dir, db.tables)
+            static_counts = dict(counts)
 
         if session_dir.exists():
             print("Ingesting session/chat logs...")
@@ -753,11 +889,21 @@ def build_store(
         counts.update(ingest_glogger(conn, glogger_db))
         glogger_indexes(conn)
 
-        print("Building entity names index...")
-        _entity_names(conn)
-        counts["entity_names"] = conn.execute("SELECT count(*) FROM entity_names").fetchone()[0]
-        print("Building documents corpus...")
-        counts["documents"] = _ingest_documents(conn, db)
+        if not skip_static:
+            if wiki_dir.exists():
+                print("Ingesting wiki pages...")
+                counts["wiki_pages"] = _load_wiki_pages(conn, db)
+            else:
+                counts["wiki_pages"] = 0
+            print("Building entity names index...")
+            _entity_names(conn)
+            counts["entity_names"] = conn.execute("SELECT count(*) FROM entity_names").fetchone()[0]
+            print("Building documents corpus...")
+            counts["documents"] = _ingest_documents(conn, db)
+            static_counts["wiki_pages"] = counts["wiki_pages"]
+            static_counts["entity_names"] = counts["entity_names"]
+            static_counts["documents"] = counts["documents"]
+            _write_static_state(conn, fingerprint, static_counts)
         conn.commit()
     finally:
         conn.close()

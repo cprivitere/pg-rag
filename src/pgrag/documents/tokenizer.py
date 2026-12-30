@@ -57,3 +57,18 @@ def token_count(text: str) -> int | None:
     if tok is None:
         return None
     return len(tok.encode(text, add_special_tokens=False).ids)
+
+
+def token_count_many(texts: list[str]) -> list[int | None]:
+    """Batch WordPiece token counts; returns None per text if no tokenizer."""
+    if not texts:
+        return []
+    tok = load_tokenizer()
+    if tok is None:
+        return [None] * len(texts)
+    counts: list[int | None] = []
+    batch_size = 2048
+    for i in range(0, len(texts), batch_size):
+        encodings = tok.encode_batch(texts[i : i + batch_size], add_special_tokens=False)
+        counts.extend(len(encoding.ids) for encoding in encodings)
+    return counts

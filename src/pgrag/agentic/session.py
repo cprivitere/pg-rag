@@ -195,8 +195,8 @@ def _ingest_chat_logs(conn: sqlite3.Connection, chat_dir: Path) -> tuple[int, in
                 last_row = cur.lastrowid
                 added += 1
         processed.append(f)
-    conn.commit()
     if processed:
+        conn.commit()
         _update_manifest("chat", processed)
     return added, unmatched
 

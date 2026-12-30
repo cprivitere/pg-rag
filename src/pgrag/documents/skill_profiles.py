@@ -56,28 +56,59 @@ def _advancement_stats_lines(table_data):
     return lines
 
 
-def _xp_table_lines(xptables, xp_table_name):
-    for _table_id, table_data in xptables.items():
+def _index_xptables(xptables):
+    """InternalName -> matching table records in dict order (O(1) skill joins)."""
+    by_name = {}
+    if not isinstance(xptables, dict):
+        return by_name
+    for table_data in xptables.values():
         if not isinstance(table_data, dict):
             continue
-        if table_data.get("InternalName") != xp_table_name:
-            continue
+        by_name.setdefault(table_data.get("InternalName"), []).append(table_data)
+    return by_name
+
+
+def _xp_table_lines(tables_by_name, xp_table_name):
+    matches = tables_by_name.get(xp_table_name)
+    if not matches:
+        return []
+    amounts = matches[0].get("XpAmounts", [])
+    if not isinstance(amounts, list):
+        return []
+    return [f"- Level {i}: {xp} XP" for i, xp in enumerate(amounts, 1)]
+
+
+def _xp_amounts(tables_by_name, xp_table_name):
+    for table_data in tables_by_name.get(xp_table_name, ()):
         amounts = table_data.get("XpAmounts", [])
-        if not isinstance(amounts, list):
-            return []
-        return [f"- Level {i}: {xp} XP" for i, xp in enumerate(amounts, 1)]
+        if isinstance(amounts, list):
+            return amounts
     return []
 
 
-def _recipe_lines(recipes, skill_key):
-    matches = []
-    for _recipe_id, recipe in recipes.items():
+def _index_recipes(recipes):
+    """skill key -> recipes matching Skill or RewardSkill, in dict order."""
+    by_skill = {}
+    if not isinstance(recipes, dict):
+        return by_skill
+    for recipe in recipes.values():
         if not isinstance(recipe, dict):
             continue
-        if recipe.get("Skill") != skill_key and recipe.get("RewardSkill") != skill_key:
-            continue
-        matches.append(recipe)
-    matches.sort(key=lambda r: (r.get("SkillLevelReq", 0) or 0, r.get("Name", "")))
+        keys = []
+        for key in (recipe.get("Skill"), recipe.get("RewardSkill")):
+            if key not in keys:
+                keys.append(key)
+        for key in keys:
+            by_skill.setdefault(key, []).append(recipe)
+    return by_skill
+
+
+def _sorted_recipes(matches):
+    return sorted(matches, key=lambda r: (r.get("SkillLevelReq", 0) or 0, r.get("Name", "")))
+
+
+def _recipe_lines(matches):
+    matches = _sorted_recipes(matches)
     lines = []
     for recipe in matches[:RECIPE_CAP]:
         name = recipe.get("Name", "?")
@@ -88,104 +119,126 @@ def _recipe_lines(recipes, skill_key):
     return lines
 
 
-def _quest_matches_skill(quest, skill_key):
-    for reward in quest.get("Rewards", []):
-        if (
-            isinstance(reward, dict)
-            and reward.get("T") == "SkillXp"
-            and reward.get("Skill") == skill_key
-        ):
-            return True
+def _quest_skill_keys(quest):
+    keys = []
 
-    def check_requirements(reqs):
+    def add(key):
+        if key not in keys:
+            keys.append(key)
+
+    for reward in quest.get("Rewards", []):
+        if isinstance(reward, dict) and reward.get("T") == "SkillXp":
+            add(reward.get("Skill"))
+
+    def collect(reqs):
         if isinstance(reqs, list):
             for r in reqs:
-                if check_requirements(r):
-                    return True
-        elif (
-            isinstance(reqs, dict)
-            and reqs.get("T") == "MinSkillLevel"
-            and reqs.get("Skill") == skill_key
-        ):
-            return True
-        return False
+                collect(r)
+        elif isinstance(reqs, dict) and reqs.get("T") == "MinSkillLevel":
+            add(reqs.get("Skill"))
 
-    if check_requirements(quest.get("Requirements", [])):
-        return True
-
+    collect(quest.get("Requirements", []))
     for obj in quest.get("Objectives", []):
-        if isinstance(obj, dict) and check_requirements(obj.get("Requirements", [])):
-            return True
+        if isinstance(obj, dict):
+            collect(obj.get("Requirements", []))
+    return keys
 
-    return False
 
-
-def _quest_lines(quests, skill_key):
-    matches = []
-    for _quest_id, quest in quests.items():
+def _index_quests(quests):
+    """skill key -> non-Lint quests linked to it, in dict order."""
+    by_skill = {}
+    if not isinstance(quests, dict):
+        return by_skill
+    for quest in quests.values():
         if not isinstance(quest, dict):
             continue
         if "Lint_NotObtainable" in quest.get("Keywords", []):
             continue
-        if not _quest_matches_skill(quest, skill_key):
-            continue
-        matches.append(quest)
-    lines = []
-    for quest in matches[:QUEST_CAP]:
-        lines.append(f"- {quest.get('Name', '?')}")
+        for key in _quest_skill_keys(quest):
+            by_skill.setdefault(key, []).append(quest)
+    return by_skill
+
+
+def _quest_lines(matches):
+    lines = [f"- {quest.get('Name', '?')}" for quest in matches[:QUEST_CAP]]
     if len(matches) > QUEST_CAP:
         lines.append(f"- +{len(matches) - QUEST_CAP} more quests")
     return lines
 
 
-def _trainer_lines(npcs, skill_key):
-    lines = []
+def _index_trainers(npcs):
+    """skill key -> trainer lines, one per (npc, skill) in dict order."""
+    by_skill = {}
+    if not isinstance(npcs, dict):
+        return by_skill
     for npc_id, npc in npcs.items():
         if not isinstance(npc, dict):
             continue
+        seen_skills = set()
         for svc in npc.get("Services", []):
             if not isinstance(svc, dict):
                 continue
             if svc.get("Type") != "Training":
                 continue
-            skills = svc.get("Skills", [])
-            if skill_key in skills:
+            for skill_key in svc.get("Skills", []):
+                if skill_key in seen_skills:
+                    continue
+                seen_skills.add(skill_key)
                 area = npc.get("AreaFriendlyName", "")
-                lines.append(f"- {npc.get('Name', npc_id)} ({area})")
-                break
-    return lines
+                by_skill.setdefault(skill_key, []).append(f"- {npc.get('Name', npc_id)} ({area})")
+    return by_skill
 
 
-def _ability_lines(abilities, skill_key):
-    lines = []
+def _ability_line(ability_id, ability):
+    name = ability.get("Name", ability_id)
+    desc = ability.get("Description", "")
+    parts = []
+    if desc:
+        parts.append(desc)
+    pve = ability.get("PvE", {})
+    if isinstance(pve, dict):
+        power = pve.get("PowerCost", 0)
+        if power:
+            parts.append(f"Power {power}")
+    reset = ability.get("ResetTime", 0)
+    if reset:
+        parts.append(f"Reuse {reset}s")
+    reqs = ability.get("ItemKeywordReqs", [])
+    if reqs:
+        parts.append(f"Requires {', '.join(reqs)}")
+    line = f"- {name}"
+    if parts:
+        line += f" — {'. '.join(parts)}"
+    return line
+
+
+def _index_abilities(abilities):
+    """skill key -> (ability_id, ability) pairs, in dict order."""
+    by_skill = {}
+    if not isinstance(abilities, dict):
+        return by_skill
     for ability_id, ability in abilities.items():
         if not isinstance(ability, dict):
             continue
         if "Lint_MonsterAbility" in ability.get("Keywords", []):
             continue
-        if ability.get("Skill") != skill_key:
+        by_skill.setdefault(ability.get("Skill"), []).append((ability_id, ability))
+    return by_skill
+
+
+def _index_advancement(advtables):
+    """skill key -> first numeric-prefixed advancement table, in dict order."""
+    by_skill = {}
+    if not isinstance(advtables, dict):
+        return by_skill
+    for table_id, table_data in advtables.items():
+        if not isinstance(table_data, dict):
             continue
-        name = ability.get("Name", ability_id)
-        desc = ability.get("Description", "")
-        parts = []
-        if desc:
-            parts.append(desc)
-        pve = ability.get("PvE", {})
-        if isinstance(pve, dict):
-            power = pve.get("PowerCost", 0)
-            if power:
-                parts.append(f"Power {power}")
-        reset = ability.get("ResetTime", 0)
-        if reset:
-            parts.append(f"Reuse {reset}s")
-        reqs = ability.get("ItemKeywordReqs", [])
-        if reqs:
-            parts.append(f"Requires {', '.join(reqs)}")
-        line = f"- {name}"
-        if parts:
-            line += f" — {'. '.join(parts)}"
-        lines.append(line)
-    return lines
+        prefix, sep, suffix = table_id.rpartition("_")
+        if not sep or not prefix.isdigit():
+            continue
+        by_skill.setdefault(suffix, table_data)
+    return by_skill
 
 
 def _skill_display_name(skill, key):
@@ -240,12 +293,12 @@ def build_skill_profile_documents(db):
     if not isinstance(skills, dict):
         return documents
 
-    abilities = db.tables.get("abilities", {})
-    recipes = db.tables.get("recipes", {})
-    quests = db.tables.get("quests", {})
-    npcs = db.tables.get("npcs", {})
-    xptables = db.tables.get("xptables", {})
-    advtables = db.tables.get("advancementtables", {})
+    abilities_by_skill = _index_abilities(db.tables.get("abilities", {}))
+    recipes_by_skill = _index_recipes(db.tables.get("recipes", {}))
+    quests_by_skill = _index_quests(db.tables.get("quests", {}))
+    trainers_by_skill = _index_trainers(db.tables.get("npcs", {}))
+    xptables_by_name = _index_xptables(db.tables.get("xptables", {}))
+    advancement_by_skill = _index_advancement(db.tables.get("advancementtables", {}))
     received_synergy = _received_synergy_map(skills)
 
     for skill_id, skill in skills.items():
@@ -285,36 +338,32 @@ def build_skill_profile_documents(db):
             if reward_lines:
                 sections.append("Rewards:\n" + "\n".join(reward_lines))
 
-        ability_lines = _ability_lines(abilities, skill_id)
+        ability_lines = [
+            _ability_line(ability_id, ability)
+            for ability_id, ability in abilities_by_skill.get(skill_id, ())
+        ]
         if ability_lines:
             sections.append(f"Abilities ({len(ability_lines)}):\n" + "\n".join(ability_lines))
 
-        adv_lines = []
-        for table_id, table_data in advtables.items():
-            if not isinstance(table_data, dict):
-                continue
-            prefix = table_id.rsplit("_", 1)[0]
-            suffix = table_id.rsplit("_", 1)[1]
-            if suffix == skill_id and prefix.isdigit():
-                adv_lines = _advancement_stats_lines(table_data)
-                break
+        adv_table = advancement_by_skill.get(skill_id)
+        adv_lines = _advancement_stats_lines(adv_table) if adv_table is not None else []
         if adv_lines:
             sections.append("Advancement:\n" + "\n".join(adv_lines))
 
         xp_table_name = skill.get("XpTable")
-        xp_lines = _xp_table_lines(xptables, xp_table_name) if xp_table_name else []
+        xp_lines = _xp_table_lines(xptables_by_name, xp_table_name) if xp_table_name else []
         if xp_lines:
             sections.append(f"XP Table ({xp_table_name}):\n" + "\n".join(xp_lines))
 
-        recipe_lines = _recipe_lines(recipes, skill_id)
+        recipe_lines = _recipe_lines(recipes_by_skill.get(skill_id, ()))
         if recipe_lines:
             sections.append("Recipes:\n" + "\n".join(recipe_lines))
 
-        quest_lines = _quest_lines(quests, skill_id)
+        quest_lines = _quest_lines(quests_by_skill.get(skill_id, ()))
         if quest_lines:
             sections.append("Quests:\n" + "\n".join(quest_lines))
 
-        trainer_lines = _trainer_lines(npcs, skill_id)
+        trainer_lines = trainers_by_skill.get(skill_id, ())
         if trainer_lines:
             sections.append("Trainers:\n" + "\n".join(trainer_lines))
 
@@ -336,18 +385,6 @@ def build_skill_profile_documents(db):
         )
 
     return documents
-
-
-def _xp_amounts(xptables, xp_table_name):
-    for _table_id, table_data in xptables.items():
-        if not isinstance(table_data, dict):
-            continue
-        if table_data.get("InternalName") != xp_table_name:
-            continue
-        amounts = table_data.get("XpAmounts", [])
-        if isinstance(amounts, list):
-            return amounts
-    return []
 
 
 def _leveling_xp_lines(amounts, max_level):
@@ -382,18 +419,6 @@ def _recipe_ladder_lines(matches):
     return lines
 
 
-def _skill_recipes(recipes, skill_key):
-    matches = []
-    for _recipe_id, recipe in recipes.items():
-        if not isinstance(recipe, dict):
-            continue
-        if recipe.get("Skill") != skill_key and recipe.get("RewardSkill") != skill_key:
-            continue
-        matches.append(recipe)
-    matches.sort(key=lambda r: (r.get("SkillLevelReq", 0) or 0, r.get("Name", "")))
-    return matches
-
-
 def build_leveling_documents(db):
     """Computed per-skill leveling dossier (source=computed).
 
@@ -408,20 +433,20 @@ def build_leveling_documents(db):
     if not isinstance(skills, dict):
         return documents
 
-    recipes = db.tables.get("recipes", {})
-    xptables = db.tables.get("xptables", {})
+    recipes_by_skill = _index_recipes(db.tables.get("recipes", {}))
+    xptables_by_name = _index_xptables(db.tables.get("xptables", {}))
 
     for skill_id, skill in skills.items():
         if not isinstance(skill, dict):
             continue
 
         name = skill.get("Name", skill_id)
-        matches = _skill_recipes(recipes, skill_id)
+        matches = _sorted_recipes(recipes_by_skill.get(skill_id, ()))
         if not matches:
             continue
         max_req = matches[-1].get("SkillLevelReq", 0) or 0
         xp_table_name = skill.get("XpTable")
-        amounts = _xp_amounts(xptables, xp_table_name) if xp_table_name else []
+        amounts = _xp_amounts(xptables_by_name, xp_table_name) if xp_table_name else []
 
         # Fit the doc into the leveling chunk budget: show as many of the
         # lowest-unlock recipes as fit (sorted by level, so the low-mid band a
