@@ -1,7 +1,10 @@
 import json
+import os
 import re
+from concurrent.futures import ProcessPoolExecutor
 
 import mwparserfromhell
+from mwparserfromhell.nodes import Heading
 
 from pgrag.config import WIKI_PARSED_CACHE
 
@@ -579,24 +582,23 @@ def _parse_page(page_name, raw_text, entity_info=None):
     # table-stripper handles infobox-only dumps the fallback would emit as
     # nothing — identical output either way).
     sections = wikicode.get_sections(levels=[2], include_lead=True)
-    if len(sections) <= 1 and any(
-        isinstance(n, mwparserfromhell.nodes.heading.Heading) and n.level >= 3
-        for n in wikicode.nodes
-    ):
+    if len(sections) <= 1 and any(isinstance(n, Heading) and n.level >= 3 for n in wikicode.nodes):
         return _parse_page_by_headings(page_name, raw_text, metadata, seen_ids)
     table_offset = 0
     display = page_name.replace("_", " ")
     safe = "wiki_" + "".join(c if c.isalnum() else "_" for c in page_name)
     for section in sections:
         heading = ""
-        for h in section.filter_headings():
-            h_clean = (
-                mwparserfromhell.parse(str(h.title))
-                .strip_code(normalize=False, collapse=True)
-                .strip()
-            )
-            heading = h_clean
-            break
+        for node in section.nodes:
+            if isinstance(node, Heading):
+                heading = node.title.strip_code(normalize=False, collapse=True).strip()
+                break
+        else:
+            # Rare: a heading nested inside another node. Preserve the old
+            # recursive lookup for that case (no re-parse of the heading).
+            for h in section.filter_headings():
+                heading = h.title.strip_code(normalize=False, collapse=True).strip()
+                break
 
         # Pull this section's top-level tables out before the narrative path.
         # A table that yields no records (e.g. an all-template layout wrapper)
@@ -708,24 +710,71 @@ def _save_cache(cache):
     )
 
 
+_WIKI_PARSE_MIN_PAGES = 512
+_WIKI_PARSE_BATCH_SIZE = 64
+_WIKI_PARSE_MAX_WORKERS = 32
+
+
+def _parse_pages_batch(batch):
+    """Worker: parse a batch of (page_name, raw_text, entity_info)."""
+    return [
+        (page_name, _parse_page(page_name, raw_text, entity_info))
+        for page_name, raw_text, entity_info in batch
+    ]
+
+
+def _parse_changed_pages(pages):
+    """Parse changed pages, parallelizing large cold rebuilds across processes.
+
+    Returns {page_name: docs}. ProcessPoolExecutor.map preserves batch order
+    and each batch preserves page order; the caller restores the db.wiki
+    iteration order when assembling documents/cache.
+    """
+    if not pages:
+        return {}
+    workers = min(_WIKI_PARSE_MAX_WORKERS, os.cpu_count() or 1)
+    if len(pages) < _WIKI_PARSE_MIN_PAGES or workers <= 1:
+        return {
+            page_name: _parse_page(page_name, raw_text, entity_info)
+            for page_name, raw_text, entity_info in pages
+        }
+    batches = [
+        pages[i : i + _WIKI_PARSE_BATCH_SIZE] for i in range(0, len(pages), _WIKI_PARSE_BATCH_SIZE)
+    ]
+    parsed = {}
+    with ProcessPoolExecutor(max_workers=workers) as executor:
+        for batch in executor.map(_parse_pages_batch, batches):
+            for page_name, docs in batch:
+                parsed[page_name] = docs
+    return parsed
+
+
 def build_wiki_documents(db):
     entity_index = _build_entity_index(db)
 
-    def _parse_with_entity(page_name, raw_text):
-        entity_info = entity_index.get(_norm_name(page_name))
-        return _parse_page(page_name, raw_text, entity_info)
+    def _entity_for(page_name):
+        return entity_index.get(_norm_name(page_name))
 
     if not hasattr(db, "wiki_mtimes"):
         documents = []
         for page_name, raw_text in db.wiki.items():
-            documents.extend(_parse_with_entity(page_name, raw_text))
+            documents.extend(_parse_page(page_name, raw_text, _entity_for(page_name)))
         return documents
 
     cache = _load_cache()
     changed = set()
 
-    documents = []
+    pages_to_parse = []
     for page_name, raw_text in db.wiki.items():
+        mtime = db.wiki_mtimes.get(page_name)
+        cached = cache.get(page_name)
+        if cached is not None and cached.get("mtime") == mtime:
+            continue
+        pages_to_parse.append((page_name, raw_text, _entity_for(page_name)))
+    parsed = _parse_changed_pages(pages_to_parse)
+
+    documents = []
+    for page_name in db.wiki:
         mtime = db.wiki_mtimes.get(page_name)
         cached = cache.get(page_name)
 
@@ -733,7 +782,7 @@ def build_wiki_documents(db):
             documents.extend(cached["docs"])
             continue
 
-        docs = _parse_with_entity(page_name, raw_text)
+        docs = parsed[page_name]
         cache[page_name] = {"mtime": mtime, "docs": docs}
         changed.add(page_name)
         documents.extend(docs)

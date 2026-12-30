@@ -585,11 +585,17 @@ def _latest_sheets(sconn: sqlite3.Connection, table: str) -> list[tuple[str, str
     third character (the retired Reports scan filtered the same bodies).
     Returns (character, server, ts, data, raw) per surviving key.
     """
+    key_count = sconn.execute(
+        "SELECT count(*) FROM (SELECT DISTINCT character_name, server_name"
+        f' FROM "{table}" WHERE raw_json IS NOT NULL AND raw_json <> ' + "''" + ")"
+    ).fetchone()[0]
+    if not key_count:
+        return []
     rows = sconn.execute(
         "SELECT character_name, server_name, snapshot_timestamp, raw_json"
         f' FROM "{table}" WHERE raw_json IS NOT NULL AND raw_json <> ' + "''"
         " ORDER BY snapshot_timestamp DESC"
-    ).fetchall()
+    )
     seen: set[tuple[str, str]] = set()
     out: list[tuple[str, str, str, dict, str]] = []
     for character, server, ts, raw in rows:
@@ -613,6 +619,10 @@ def _latest_sheets(sconn: sqlite3.Connection, table: str) -> list[tuple[str, str
             continue
         seen.add((character, server))
         out.append((character, server, ts, data, raw))
+        # Stop once every (character, server) key has its newest usable sheet:
+        # the ~105 MB of older raw_json snapshots stay unread in SQLite.
+        if len(seen) >= key_count:
+            break
     return out
 
 

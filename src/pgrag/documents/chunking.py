@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 import re
 
-from pgrag.documents.tokenizer import token_count
+from pgrag.documents.tokenizer import token_count, token_count_many
 
 # Char cap of the retired embedding era: the bge-small server clipped input at
 # this many characters. There is no embedding server any more, but the chunk
@@ -228,13 +228,18 @@ def _split_token_budget(text, budget):
     Falls back to a conservative character budget if the vendored tokenizer is
     unavailable, so the offline build never hard-fails on a missing asset.
     """
-    if token_count(text) is None:
+    # ASCII WordPiece tokens cannot outnumber characters; a short ASCII text
+    # under the token budget is already a single chunk (skip tokenizer call).
+    if len(text) <= budget and text.isascii():
+        return [text]
+    total = token_count(text)
+    if total is None:
         _logger.warning(
             "bge tokenizer unavailable; chunking by %d-char budget (-fallback)",
             EMBED_FALLBACK_CHARS,
         )
         return _chunk_chars(text, EMBED_FALLBACK_CHARS)
-    if token_count(text) <= budget:
+    if total <= budget:
         return [text]
 
     chunks = []
@@ -280,19 +285,30 @@ def _enforce_embed_window(chunks):
     """
     if not chunks:
         return chunks
-    counts = [token_count(c) for c in chunks]
-    if all(t is None for t in counts):
+    # The vendored bge WordPiece tokenizer emits at most one token per input
+    # character and add_special_tokens=False adds none; ASCII text has no
+    # normalizer expansions (case folding never lengthens ASCII). A chunk that
+    # is ASCII and no longer than the token budget therefore cannot exceed it,
+    # so skip the tokenizer call entirely for the short-chunk majority.
+    check_idx = [
+        i
+        for i, chunk in enumerate(chunks)
+        if len(chunk) > EMBED_WINDOW_TOKENS or not chunk.isascii()
+    ]
+    if not check_idx:
+        return chunks
+    counts = {i: token_count(chunks[i]) for i in check_idx}
+    if all(t is None for t in counts.values()):
         _logger.warning("tokenizer unavailable; embed-window guard skipped")
         return chunks
-    return [
-        part
-        for chunk, t in zip(chunks, counts, strict=True)
-        for part in (
-            [chunk]
-            if t is None or t <= EMBED_WINDOW_TOKENS
-            else _split_token_budget(chunk, EMBED_WINDOW_TOKENS)
-        )
-    ]
+    out = []
+    for i, chunk in enumerate(chunks):
+        t = counts.get(i, 0)
+        if t is None or t <= EMBED_WINDOW_TOKENS:
+            out.append(chunk)
+        else:
+            out.extend(_split_token_budget(chunk, EMBED_WINDOW_TOKENS))
+    return out
 
 
 def _assemble(doc, chunks):
@@ -320,6 +336,21 @@ def _assemble(doc, chunks):
     return result
 
 
+def _split_document(doc, max_chars=None, *, max_tokens=None):
+    if max_tokens is not None:
+        if max_chars is not None:
+            raise ValueError("max_tokens and max_chars are mutually exclusive")
+        if max_tokens <= 0:
+            raise ValueError("max_tokens must be > 0")
+        return _split_token_budget(doc["text"], max_tokens)
+    if max_chars is not None:
+        return _chunk_chars(doc["text"], max_chars)
+    kind, budget = _get_budget(doc)
+    if kind == "tokens":
+        return _split_token_budget(doc["text"], budget)
+    return _chunk_chars(doc["text"], budget)
+
+
 def chunk_document(doc, max_chars=None, *, max_tokens=None):
     """Split ``doc`` into embed-safe chunks, or return it unchanged if it fits.
 
@@ -330,20 +361,7 @@ def chunk_document(doc, max_chars=None, *, max_tokens=None):
 
     ``max_tokens`` and ``max_chars`` are mutually exclusive.
     """
-    if max_tokens is not None:
-        if max_chars is not None:
-            raise ValueError("max_tokens and max_chars are mutually exclusive")
-        if max_tokens <= 0:
-            raise ValueError("max_tokens must be > 0")
-        chunks = _split_token_budget(doc["text"], max_tokens)
-    elif max_chars is not None:
-        chunks = _chunk_chars(doc["text"], max_chars)
-    else:
-        kind, budget = _get_budget(doc)
-        if kind == "tokens":
-            chunks = _split_token_budget(doc["text"], budget)
-        else:
-            chunks = _chunk_chars(doc["text"], budget)
+    chunks = _split_document(doc, max_chars, max_tokens=max_tokens)
     # Universal post-split guard: char-budgeted families can still produce
     # token-dense chunks (dense numeric text ≈1.85 chars/token at 1024 chars
     # → >512 tokens), so enforce the embedder window before assembly — on all
@@ -370,7 +388,55 @@ def _apply_overlap(chunks):
 
 
 def chunk_all_documents(documents, max_chars=None, *, max_tokens=None):
-    result = []
+    if max_chars is not None or max_tokens is not None:
+        result = []
+        for doc in documents:
+            result.extend(chunk_document(doc, max_chars, max_tokens=max_tokens))
+        return result
+
+    # Default per-type path (the build corpus): split every document first,
+    # then batch-tokenize all chunks that need an embed-window check through
+    # tokenizers.encode_batch — same thresholds/results as _enforce_embed_window,
+    # much faster in Rust than one encode() call per >400-char chunk.
+    slots = []
+    check_texts = []
+    check_positions = []
     for doc in documents:
-        result.extend(chunk_document(doc, max_chars, max_tokens=max_tokens))
+        kind, budget = _get_budget(doc)
+        text = doc["text"]
+        if kind == "tokens":
+            chunks = _split_token_budget(text, budget)
+        elif len(text) <= budget:
+            chunks = [text]
+        else:
+            chunks = _chunk_chars(text, budget)
+        if len(chunks) == 1 and len(chunks[0]) <= EMBED_WINDOW_TOKENS and chunks[0].isascii():
+            slots.append(doc)
+            continue
+        slot_idx = len(slots)
+        slots.append((doc, chunks))
+        for chunk_idx, chunk in enumerate(chunks):
+            if len(chunk) > EMBED_WINDOW_TOKENS or not chunk.isascii():
+                check_positions.append((slot_idx, chunk_idx))
+                check_texts.append(chunk)
+
+    counts = token_count_many(check_texts) if check_texts else []
+    if check_texts and all(t is None for t in counts):
+        _logger.warning("tokenizer unavailable; embed-window guard skipped")
+    count_by_pos = dict(zip(check_positions, counts, strict=True))
+
+    result = []
+    for slot_idx, slot in enumerate(slots):
+        if not isinstance(slot, tuple):
+            result.append(slot)
+            continue
+        doc, chunks = slot
+        out_chunks = []
+        for chunk_idx, chunk in enumerate(chunks):
+            t = count_by_pos.get((slot_idx, chunk_idx), 0)
+            if t is None or t <= EMBED_WINDOW_TOKENS:
+                out_chunks.append(chunk)
+            else:
+                out_chunks.extend(_split_token_budget(chunk, EMBED_WINDOW_TOKENS))
+        result.extend(_assemble(doc, out_chunks))
     return result
